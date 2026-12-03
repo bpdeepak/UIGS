@@ -1,0 +1,24 @@
+{
+  "@context": [
+    "https://www.w3.org/2018/credentials/v1"
+  ],
+  "type": ["VerifiableCredential", "LibraryCardCredential"],
+  "issuer": {
+    "id": "did:example:library321",
+    "name": "Example City Library"
+  },
+  "issuanceDate": "2020-02-01T00:00:00Z",
+  "expirationDate": "2025-02-01T00:00:00Z",
+  "credentialSubject": {
+    "id": "did:example:citizen456",
+    "name": "John Doe",
+    "dateOfBirth": "1995-06-16"
+  },
+  "proof": {
+    "type": "Ed25519Signature2020",
+    "created": "2020-02-01T10:00:00Z",
+    "verificationMethod": "did:example:library321#key-1",
+    "proofPurpose": "assertionMethod",
+    "proofValue": "z3FXQjecWufY46yg5abdVZsXqLhxhueuSoZgNSARiKBk..."
+  }
+}

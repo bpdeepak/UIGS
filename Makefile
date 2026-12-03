@@ -2,7 +2,7 @@
 # UIGS Makefile - Unified Identity Graph System
 # ============================================================================
 
-.PHONY: help up down logs build test clean dev frontend graph-engine
+.PHONY: help up down logs build test clean dev frontend graph-engine replay rebuild-graph login-demo
 
 # Default target
 help:
@@ -27,6 +27,9 @@ help:
 	@echo "  make logs-frontend      - View frontend logs"
 	@echo "  make test-graphql       - Test GraphQL queries"
 	@echo "  make process            - Process pending queue messages"
+	@echo "  make replay             - Re-publish every stored event to the graph engine"
+	@echo "  make rebuild-graph      - Wipe Neo4j and rebuild it from the Postgres audit log"
+	@echo "  make login-demo         - Get a demo access token (for curl / non-anonymous setups)"
 	@echo ""
 
 # ============================================================================
@@ -68,27 +71,25 @@ clean:
 
 # Start infrastructure only (for local development)
 dev:
-	docker compose up -d postgres neo4j rabbitmq
+	docker compose up -d postgres neo4j rabbitmq redis
 	@echo ""
 	@echo "Infrastructure started. Now run services locally:"
-	@echo "  Ingestion:    cd services/ingestion && go run cmd/server/main.go"
-	@echo "  Graph Engine: cd services/graph-engine && uvicorn main:app --port 8082"
+	@echo "  Ingestion:    cd services/ingestion && ALLOW_ANONYMOUS_DEV=true REDIS_URL=redis://localhost:6379/0 go run ./cmd/server"
+	@echo "  Graph Engine: cd services/graph-engine && ALLOW_ANONYMOUS_DEV=true REDIS_URL=redis://localhost:6379/0 go run ./cmd/server"
 	@echo "  Frontend:     cd services/frontend && npm run dev"
 	@echo ""
 
 # Run all tests
-test: test-go test-python
+test: test-go
 	@echo "All tests completed"
 
 # Run Go tests
 test-go:
 	@echo "Running Go tests..."
-	cd services/ingestion && go test -v ./...
+	cd pkg && go test ./...
+	cd services/ingestion && go test ./...
+	cd services/graph-engine && go test ./...
 
-# Run Python tests
-test-python:
-	@echo "Running Python tests..."
-	docker exec uigs-graph-engine python -m pytest tests/ -v
 
 # ============================================================================
 # API Testing
@@ -186,10 +187,8 @@ neo4j-clear:
 # Initialize Go modules
 go-init:
 	cd services/ingestion && go mod tidy
-
-# Initialize Python environment
-py-init:
-	cd services/graph-engine && pip install -r requirements.txt
+	cd services/graph-engine && go mod tidy
+	go work init ./pkg ./services/ingestion ./services/graph-engine 2>/dev/null || true
 
 # Initialize Frontend
 npm-init:
@@ -198,3 +197,19 @@ npm-init:
 # Open frontend in browser
 open:
 	@xdg-open http://localhost:3000 2>/dev/null || open http://localhost:3000 2>/dev/null || echo "Open http://localhost:3000 in your browser"
+
+# ============================================================================
+# Auth and replay
+# ============================================================================
+
+# Prints a demo access token; use it as `-H "Authorization: Bearer <token>"`.
+login-demo:
+	@curl -s -X POST http://localhost:8081/api/v1/auth/demo | jq -r .access_token
+
+# Re-publish every stored event; the graph engine skips ones it already applied.
+replay:
+	docker exec uigs-ingestion ./main replay
+
+# Neo4j is a projection of the audit log, so it can be rebuilt from scratch.
+rebuild-graph: neo4j-clear replay
+	@echo "Graph rebuild queued; the graph engine is applying the events now."
