@@ -97,31 +97,57 @@ make test-api
 
 ### Ingestion Service (Port 8081)
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check |
-| `/ready` | GET | Readiness check |
-| `/api/v1/ingest` | POST | Ingest a credential |
-| `/api/v1/events` | GET | List user events |
-| `/api/v1/events/:id` | GET | Get event by ID |
+| Endpoint | Method | Auth | Description |
+|----------|--------|------|-------------|
+| `/health` | GET | – | Liveness |
+| `/ready` | GET | – | Readiness (Postgres, RabbitMQ) |
+| `/api/v1/auth/register` | POST | – | Create an account (`email`, `password` 10–72 chars) |
+| `/api/v1/auth/login` | POST | – | Log in; sets `uigs_access` / `uigs_refresh` cookies |
+| `/api/v1/auth/demo` | POST | – | Log in as the seeded demo user |
+| `/api/v1/auth/refresh` | POST | refresh cookie | Rotate the refresh token, issue a new access token |
+| `/api/v1/auth/logout` | POST | refresh cookie | Revoke the session |
+| `/api/v1/auth/me` | GET | ✔ | Current user |
+| `/auth/oidc/google/login` | GET | – | Google sign-in (when `GOOGLE_CLIENT_ID` is set) |
+| `/api/v1/ingest` | POST | ✔ | Ingest a VC; optional `Idempotency-Key` header |
+| `/api/v1/events` | GET | ✔ | List your events |
+| `/api/v1/events/:id` | GET | ✔ | One of your events (404 for anyone else's) |
+
+"Auth ✔" means a valid access token, sent as the `uigs_access` cookie or an
+`Authorization: Bearer` header. In local Docker, `ALLOW_ANONYMOUS_DEV=true`
+treats tokenless requests as the demo user until the dashboard has a login page.
+Production refuses to start with it on.
 
 ### Graph Engine (Port 8082)
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check |
-| `/ready` | GET | Readiness check |
-| `/process` | POST | Process pending messages |
-| `/graphql` | POST | GraphQL API |
+| Endpoint | Method | Auth | Description |
+|----------|--------|------|-------------|
+| `/health` | GET | – | Liveness |
+| `/ready` | GET | – | Readiness (Neo4j, RabbitMQ) |
+| `/graphql` | GET/POST | ✔ | GraphQL API, always scoped to the caller |
+| `/process` | POST | ✔ | Drain pending queue messages (dev helper) |
+| `/playground` | GET | – | GraphQL playground (off in production) |
 
 ### GraphQL Queries
 
 ```graphql
-# Get identity graph
+# Get your identity graph (the user comes from the token)
 { identityGraph { nodeCount edgeCount nodes { nodeType properties } } }
 
-# Get conflicts
-{ conflicts { attribute claimAValue claimBValue } }
+# Get your unresolved conflicts
+{ conflicts { conflictId attribute claimAId claimAValue claimBId claimBValue } }
+
+# Resolve one; a second attempt fails with code ALREADY_RESOLVED
+mutation { resolveConflict(conflictId: "...", preferredClaimId: "...") }
+```
+
+### Rebuilding the graph
+
+Postgres is the audit log and Neo4j is a projection of it. Applying an event
+is idempotent on `event_id`, so the graph can always be rebuilt:
+
+```bash
+make rebuild-graph   # wipe Neo4j, then re-publish every stored event
+make replay          # re-publish only (duplicates are skipped)
 ```
 
 ### Ingest Credential
@@ -159,13 +185,17 @@ curl -X POST http://localhost:8081/api/v1/ingest \
 ### Local Development
 
 ```bash
-# Start infrastructure only
+# Start infrastructure only (Postgres, Neo4j, RabbitMQ, Redis)
 make dev
 
-# Run Go service locally
+# Run a Go service locally (same pattern for services/graph-engine)
 cd services/ingestion
-go run cmd/server/main.go
+ALLOW_ANONYMOUS_DEV=true REDIS_URL=redis://localhost:6379/0 go run ./cmd/server
 ```
+
+Ingestion applies its own database migrations on startup. Redis is optional:
+without it, rate limits, idempotency keys, the graph cache and credential
+expiry are switched off with a warning.
 
 ### Available Commands
 
@@ -178,7 +208,9 @@ make build      # Build images
 make clean      # Remove containers and volumes
 make test       # Run tests
 make test-api   # Test API with curl
-make seed       # Ingest sample credentials
+make seed       # Ingest sample credentials (includes a date-of-birth conflict)
+make login-demo # Print a demo access token for curl
+make rebuild-graph  # Rebuild Neo4j from the audit log
 ```
 
 ## 🏢 Architecture
@@ -191,15 +223,15 @@ make seed       # Ingest sample credentials
 │  ┌─────────────┐    ┌─────────────┐    ┌─────────────┐     │
 │  │  Ingestion  │───▶│  RabbitMQ   │───▶│   Graph     │     │
 │  │  (Go)       │    │             │    │   Engine    │     │
-│  │  :8081      │    │  :5672      │    │  (Python)   │     │
+│  │  :8081      │    │  :5672      │    │  (Go)       │     │
 │  └─────────────┘    └─────────────┘    └─────────────┘     │
-│         │                                     │             │
-│         ▼                                     ▼             │
-│  ┌─────────────┐                       ┌─────────────┐     │
-│  │  PostgreSQL │                       │   Neo4j     │     │
-│  │  (Audit)    │                       │   (Graph)   │     │
-│  │  :5432      │                       │  :7474/7687 │     │
-│  └─────────────┘                       └─────────────┘     │
+│         │  outbox          │                  │             │
+│         ▼                  ▼                  ▼             │
+│  ┌─────────────┐    ┌─────────────┐    ┌─────────────┐     │
+│  │  PostgreSQL │    │    Redis    │    │   Neo4j     │     │
+│  │  (Audit)    │    │ limits/cache│    │   (Graph)   │     │
+│  │  :5432      │    │  :6379      │    │  :7474/7687 │     │
+│  └─────────────┘    └─────────────┘    └─────────────┘     │
 │                                                             │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -214,6 +246,7 @@ make seed       # Ingest sample credentials
 | Neo4j Browser | 7474 | http://localhost:7474 |
 | RabbitMQ Mgmt | 15672 | http://localhost:15672 |
 | PostgreSQL | 5432 | - |
+| Redis | 6379 | - |
 
 ## 📚 Documentation
 
