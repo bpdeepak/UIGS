@@ -1,4 +1,4 @@
-// Package models defines data structures for the ingestion service.
+// Package models holds types shared across UIGS services (queue contract, VCs).
 package models
 
 // VerifiableCredential represents a W3C Verifiable Credential.

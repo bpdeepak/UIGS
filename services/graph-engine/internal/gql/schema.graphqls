@@ -1,0 +1,62 @@
+# Same surface the Python/Strawberry engine exposed, so the dashboard works unchanged.
+# The caller comes from the access token. userId arguments are kept for old
+# clients and must be omitted or equal to the caller's id.
+
+scalar JSON
+
+type GraphNode {
+  nodeId: String!
+  nodeType: String!
+  properties: JSON!
+}
+
+type GraphEdge {
+  edgeId: String!
+  edgeType: String!
+  sourceId: String!
+  targetId: String!
+  confidence: Float!
+}
+
+type IdentityGraph {
+  nodes: [GraphNode!]!
+  edges: [GraphEdge!]!
+  nodeCount: Int!
+  edgeCount: Int!
+}
+
+type Conflict {
+  conflictId: String!
+  attribute: String!
+  claimAId: String!
+  claimAValue: String!
+  claimBId: String!
+  claimBValue: String!
+}
+
+type ProcessingResult {
+  success: Boolean!
+  messagesProcessed: Int!
+  errors: [String!]!
+}
+
+type Health {
+  status: String!
+  neo4j: String!
+  rabbitmq: String!
+  timestamp: String!
+}
+
+type Query {
+  health: Health!
+  identityGraph(userId: String): IdentityGraph!
+  "A node from the caller's own graph; null if it does not exist or belongs to someone else."
+  node(nodeId: String!): GraphNode
+  conflicts(userId: String): [Conflict!]!
+}
+
+type Mutation {
+  processPendingEvents(maxMessages: Int! = 100): ProcessingResult!
+  "False if the conflict does not exist. Errors with code ALREADY_RESOLVED if someone resolved it first."
+  resolveConflict(conflictId: String!, preferredClaimId: String!): Boolean!
+}

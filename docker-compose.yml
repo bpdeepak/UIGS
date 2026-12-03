@@ -1,4 +1,6 @@
 services:
+  # Every port binds to 127.0.0.1: the dev passwords and ALLOW_ANONYMOUS_DEV below
+  # must not be reachable from other machines on the network.
   # =============================================================================
   # INFRASTRUCTURE SERVICES
   # =============================================================================
@@ -12,10 +14,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-uigs_password_2024}
       POSTGRES_DB: ${POSTGRES_DB:-uigs_audit}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
+      # Schema comes from the ingestion service's migrations, not an init script.
       - postgres_data:/var/lib/postgresql/data
-      - ./infra/docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-uigs_user} -d ${POSTGRES_DB:-uigs_audit}"]
       interval: 10s
@@ -33,8 +35,8 @@ services:
       NEO4J_PLUGINS: '["apoc"]'
       NEO4J_dbms_security_procedures_unrestricted: apoc.*
     ports:
-      - "7474:7474"  # HTTP
-      - "7687:7687"  # Bolt
+      - "127.0.0.1:7474:7474"  # HTTP
+      - "127.0.0.1:7687:7687"  # Bolt
     volumes:
       - neo4j_data:/data
       - neo4j_logs:/logs
@@ -54,8 +56,8 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-uigs_rabbit}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rabbit_password_2024}
     ports:
-      - "5672:5672"   # AMQP
-      - "15672:15672" # Management UI
+      - "127.0.0.1:5672:5672"   # AMQP
+      - "127.0.0.1:15672:15672" # Management UI
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -66,37 +68,62 @@ services:
     networks:
       - uigs-network
 
+  # Redis - rate limits, idempotency keys, graph cache, expiry queue
+  redis:
+    image: redis:7-alpine
+    container_name: uigs-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - uigs-network
+
   # =============================================================================
   # APPLICATION SERVICES
   # =============================================================================
-  
+
   # Ingestion Service (Go)
   ingestion:
     build:
-      context: ./services/ingestion
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/ingestion/Dockerfile
     container_name: uigs-ingestion
     environment:
       - PORT=${INGESTION_PORT:-8081}
       - POSTGRES_URL=postgres://${POSTGRES_USER:-uigs_user}:${POSTGRES_PASSWORD:-uigs_password_2024}@postgres:5432/${POSTGRES_DB:-uigs_audit}?sslmode=disable
       - RABBITMQ_URL=amqp://${RABBITMQ_USER:-uigs_rabbit}:${RABBITMQ_PASSWORD:-rabbit_password_2024}@rabbitmq:5672/
-      - JWT_SECRET=${JWT_SECRET:-default_jwt_secret_change_me}
+      - REDIS_URL=redis://redis:6379/0
+      # Both services must share this secret: ingestion signs tokens, the graph engine checks them.
+      - JWT_SECRET=${JWT_SECRET:-dev_only_jwt_secret_change_me_0123456789}
+      - APP_ENV=development
+      # The dashboard has no login page yet; tokenless requests act as the demo user.
+      - ALLOW_ANONYMOUS_DEV=${ALLOW_ANONYMOUS_DEV:-true}
+      - FRONTEND_URL=http://localhost:${FRONTEND_PORT:-3000}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
     ports:
-      - "${INGESTION_PORT:-8081}:${INGESTION_PORT:-8081}"
+      - "127.0.0.1:${INGESTION_PORT:-8081}:${INGESTION_PORT:-8081}"
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
       - uigs-network
     restart: unless-stopped
 
-  # Graph Engine (Python) - Phase 2
+  # Graph Engine (Go)
   graph-engine:
     build:
-      context: ./services/graph-engine
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/graph-engine/Dockerfile
     container_name: uigs-graph-engine
     environment:
       - PORT=${GRAPH_ENGINE_PORT:-8082}
@@ -104,13 +131,19 @@ services:
       - NEO4J_USER=${NEO4J_USER:-neo4j}
       - NEO4J_PASSWORD=${NEO4J_PASSWORD:-neo4j_password_2024}
       - RABBITMQ_URL=amqp://${RABBITMQ_USER:-uigs_rabbit}:${RABBITMQ_PASSWORD:-rabbit_password_2024}@rabbitmq:5672/
-      - RABBITMQ_QUEUE=graph.engine.queue
+      - REDIS_URL=redis://redis:6379/0
+      - JWT_SECRET=${JWT_SECRET:-dev_only_jwt_secret_change_me_0123456789}
+      - APP_ENV=development
+      - ALLOW_ANONYMOUS_DEV=${ALLOW_ANONYMOUS_DEV:-true}
+      - FRONTEND_URL=http://localhost:${FRONTEND_PORT:-3000}
     ports:
-      - "${GRAPH_ENGINE_PORT:-8082}:${GRAPH_ENGINE_PORT:-8082}"
+      - "127.0.0.1:${GRAPH_ENGINE_PORT:-8082}:${GRAPH_ENGINE_PORT:-8082}"
     depends_on:
       neo4j:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - uigs-network
@@ -126,7 +159,7 @@ services:
       - NEXT_PUBLIC_GRAPHQL_URL=http://localhost:8082/graphql
       - NEXT_PUBLIC_INGESTION_URL=http://localhost:8081
     ports:
-      - "${FRONTEND_PORT:-3000}:3000"
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     depends_on:
       - ingestion
       - graph-engine

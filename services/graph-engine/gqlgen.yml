@@ -1,0 +1,25 @@
+schema:
+  - internal/gql/schema.graphqls
+
+exec:
+  filename: internal/gql/generated.go
+  package: gql
+
+model:
+  filename: internal/gql/models_gen.go
+  package: gql
+
+# follow-schema keeps hand-written resolver bodies when the code is regenerated.
+resolver:
+  layout: follow-schema
+  dir: internal/gql
+  package: gql
+  filename_template: "{name}.resolvers.go"
+
+models:
+  JSON:
+    model:
+      - github.com/99designs/gqlgen/graphql.Map
+  Int:
+    model:
+      - github.com/99designs/gqlgen/graphql.Int

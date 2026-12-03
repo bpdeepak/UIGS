@@ -1,0 +1,8 @@
+.git
+**/node_modules
+**/.next
+**/__pycache__
+**/*.py[cod]
+papers
+docs
+data

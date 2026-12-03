@@ -1,8 +1,10 @@
-// Package main is the entry point for the ingestion service.
+// Command server runs the ingestion service; `server replay` re-publishes stored events.
 package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,105 +14,230 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"github.com/uigs/ingestion/internal/config"
 	"github.com/uigs/ingestion/internal/handlers"
-	"github.com/uigs/ingestion/internal/middleware"
+	"github.com/uigs/ingestion/internal/migrations"
+	"github.com/uigs/ingestion/internal/outbox"
 	"github.com/uigs/ingestion/internal/queue"
 	"github.com/uigs/ingestion/internal/repository"
+	"github.com/uigs/pkg/auth"
+	"github.com/uigs/pkg/httpx"
+	"github.com/uigs/pkg/redisx"
 )
 
 func main() {
-	// Initialize logger
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	}))
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	logger.Info("Starting UIGS Ingestion Service")
+	var err error
+	if len(os.Args) > 1 && os.Args[1] == "replay" {
+		err = runReplay(logger, os.Args[2:])
+	} else {
+		err = run(logger)
+	}
+	if err != nil {
+		logger.Error("ingestion exited", "error", err)
+		os.Exit(1)
+	}
+}
 
-	// Load configuration
-	cfg := config.Load()
-	logger.Info("Configuration loaded",
-		"port", cfg.Port,
-	)
+func run(logger *slog.Logger) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-	// Initialize database repository
-	ctx := context.Background()
+	version, err := migrations.Up(cfg.PostgresURL)
+	if err != nil {
+		return err
+	}
+	logger.Info("database schema ready", "version", version)
+
 	repo, err := repository.NewPostgresRepository(ctx, cfg.PostgresURL)
 	if err != nil {
-		logger.Error("Failed to initialize database", "error", err)
-		os.Exit(1)
+		return err
 	}
 	defer repo.Close()
-	logger.Info("Database connection established")
 
-	// Initialize message queue publisher
 	publisher, err := queue.NewRabbitMQPublisher(cfg.RabbitMQURL, logger)
 	if err != nil {
-		logger.Error("Failed to initialize message queue", "error", err)
-		os.Exit(1)
+		return err
 	}
 	defer publisher.Close()
-	logger.Info("Message queue connection established")
 
-	// Create handlers
-	ingestHandler := handlers.NewIngestHandler(repo, publisher, logger)
-
-	// Set up Gin router
-	gin.SetMode(gin.ReleaseMode)
-	router := gin.New()
-
-	// Apply middleware
-	router.Use(middleware.Recovery(logger))
-	router.Use(middleware.Logger(logger))
-	router.Use(middleware.CORS())
-
-	// Health check endpoints
-	router.GET("/health", handlers.HandleHealth)
-	router.GET("/ready", handlers.HandleReadiness)
-
-	// API v1 routes
-	v1 := router.Group("/api/v1")
-	{
-		// Ingestion endpoints
-		v1.POST("/ingest", ingestHandler.HandleIngest)
-		v1.GET("/events", ingestHandler.HandleGetUserEvents)
-		v1.GET("/events/:id", ingestHandler.HandleGetEvent)
+	limiter, idem, rdb := connectRedis(ctx, cfg.RedisURL, logger)
+	if rdb != nil {
+		defer rdb.Close()
 	}
 
-	// Create HTTP server
-	addr := fmt.Sprintf(":%d", cfg.Port)
-	server := &http.Server{
-		Addr:         addr,
-		Handler:      router,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+	tokens, err := auth.NewTokens(cfg.JWTSecret, cfg.AccessTTL)
+	if err != nil {
+		return err
 	}
 
-	// Start server in goroutine
+	relay := outbox.NewRelay(repo, publisher.Publish, logger)
+	relayDone := make(chan struct{})
 	go func() {
-		logger.Info("Server starting", "address", addr)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			logger.Error("Server failed", "error", err)
-			os.Exit(1)
-		}
+		defer close(relayDone)
+		relay.Run(ctx)
 	}()
 
-	// Wait for interrupt signal
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-
-	logger.Info("Shutting down server...")
-
-	// Graceful shutdown with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	if err := server.Shutdown(ctx); err != nil {
-		logger.Error("Server forced to shutdown", "error", err)
+	ingest := handlers.NewIngestHandler(repo, relay, limiter, idem, handlers.IngestLimits{PerMinute: cfg.IngestPerMinute}, logger)
+	demoID := ""
+	if cfg.DemoEnabled {
+		demoID = config.DemoUserID
+	}
+	authH, err := handlers.NewAuthHandler(repo, tokens,
+		handlers.AuthConfig{RefreshTTL: cfg.RefreshTTL, Cookies: handlers.CookieConfig{Secure: cfg.CookieSecure}, DemoUserID: demoID},
+		limiter, logger)
+	if err != nil {
+		return err
 	}
 
-	logger.Info("Server exited")
+	authOpts := auth.Options{}
+	if cfg.AllowAnonymous {
+		authOpts.AnonymousUserID = config.DemoUserID
+		logger.Warn("ALLOW_ANONYMOUS_DEV is on: requests without a token act as the demo user")
+	}
+	requireAuth := auth.Require(tokens, authOpts)
+
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	// Gin trusts every proxy by default, which lets clients pick their own IP and
+	// dodge per-IP rate limits.
+	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+		return fmt.Errorf("TRUSTED_PROXIES: %w", err)
+	}
+	router.TrustedPlatform = cfg.ClientIPHeader
+	router.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.CORS(cfg.AllowedOrigins))
+
+	router.GET("/health", handlers.HandleHealth)
+	router.GET("/ready", handlers.HandleReadiness(
+		handlers.Check{Name: "postgres", Fn: repo.Ping},
+		handlers.Check{Name: "rabbitmq", Fn: func(context.Context) error {
+			if !publisher.Connected() {
+				return errors.New("disconnected")
+			}
+			return nil
+		}},
+	))
+
+	v1 := router.Group("/api/v1")
+	{
+		authGroup := v1.Group("/auth", handlers.BodyLimit(16<<10))
+		authGroup.POST("/register", authH.Register)
+		authGroup.POST("/login", authH.Login)
+		authGroup.POST("/demo", authH.Demo)
+		authGroup.POST("/refresh", authH.Refresh)
+		authGroup.POST("/logout", authH.Logout)
+		authGroup.GET("/me", requireAuth, authH.Me)
+
+		v1.POST("/ingest", handlers.BodyLimit(1<<20), requireAuth, ingest.HandleIngest)
+		v1.GET("/events", requireAuth, ingest.HandleGetUserEvents)
+		v1.GET("/events/:id", requireAuth, ingest.HandleGetEvent)
+	}
+
+	oidcH, err := handlers.NewOIDCHandler(ctx, handlers.OIDCConfig{
+		ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, RedirectURL: cfg.GoogleRedirectURL,
+		FrontendURL: cfg.FrontendURL, SecureCookie: cfg.CookieSecure,
+	}, repo, authH, ingest, logger)
+	if err != nil {
+		logger.Warn("Google sign-in disabled", "reason", err)
+	} else {
+		router.GET("/auth/oidc/google/login", oidcH.Login)
+		router.GET("/auth/oidc/google/callback", oidcH.Callback)
+	}
+
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", cfg.Port),
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	serveErr := make(chan error, 1)
+	go func() {
+		logger.Info("ingestion listening", "port", cfg.Port, "env", cfg.AppEnv)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- err
+		}
+		close(serveErr)
+	}()
+
+	select {
+	case <-ctx.Done():
+	case err := <-serveErr:
+		if err != nil {
+			stop()
+			<-relayDone
+			return fmt.Errorf("http server: %w", err)
+		}
+	}
+
+	logger.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("http shutdown", "error", err)
+	}
+	<-relayDone
+	return nil
+}
+
+// connectRedis returns nil helpers (features off) if Redis is not configured or unreachable.
+func connectRedis(ctx context.Context, url string, logger *slog.Logger) (handlers.Limiter, handlers.Idempotency, *redis.Client) {
+	if url == "" {
+		logger.Warn("REDIS_URL not set: rate limiting and idempotency keys are off")
+		return nil, nil, nil
+	}
+	rdb, err := redisx.Connect(ctx, url)
+	if err != nil {
+		logger.Warn("redis unavailable: rate limiting and idempotency keys are off", "error", err)
+		return nil, nil, nil
+	}
+	return redisx.NewRateLimiter(rdb), redisx.NewIdempotency(rdb, 24*time.Hour), rdb
+}
+
+// runReplay re-queues stored events so a wiped Neo4j can be rebuilt from the audit log.
+func runReplay(logger *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("replay", flag.ContinueOnError)
+	userID := fs.String("user", "", "replay only this user's events (default: all users)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if _, err := migrations.Up(cfg.PostgresURL); err != nil {
+		return err
+	}
+	repo, err := repository.NewPostgresRepository(ctx, cfg.PostgresURL)
+	if err != nil {
+		return err
+	}
+	defer repo.Close()
+	publisher, err := queue.NewRabbitMQPublisher(cfg.RabbitMQURL, logger)
+	if err != nil {
+		return err
+	}
+	defer publisher.Close()
+
+	queued, err := repo.EnqueueReplay(ctx, *userID)
+	if err != nil {
+		return err
+	}
+	published, err := outbox.NewRelay(repo, publisher.Publish, logger).RunOnce(ctx)
+	logger.Info("replay finished", "queued", queued, "published", published)
+	if err != nil {
+		return fmt.Errorf("replay stopped early (a running server's relay will finish it): %w", err)
+	}
+	return nil
 }
