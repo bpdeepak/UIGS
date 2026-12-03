@@ -1,152 +1,143 @@
-// Package queue provides message queue functionality for the ingestion service.
+// Package queue publishes ingestion events to RabbitMQ.
 package queue
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	"github.com/uigs/ingestion/internal/models"
 )
 
 const (
-	// ExchangeName is the name of the RabbitMQ exchange.
+	// ExchangeName is the fanout exchange identity events are published to.
 	ExchangeName = "identity.events"
-	// QueueName is the name of the queue for the graph engine.
+	// QueueName is the graph engine's queue; declared here too so no event is
+	// dropped if ingestion starts first.
 	QueueName = "graph.engine.queue"
 	// RoutingKey is the routing key for identity events.
 	RoutingKey = "identity.new"
 )
 
-// Publisher defines the interface for publishing messages.
-type Publisher interface {
-	Publish(ctx context.Context, msg *models.QueueMessage) error
-	Close() error
-}
+// ErrNacked means the broker refused to take responsibility for a message.
+var ErrNacked = errors.New("broker nacked message")
 
-// RabbitMQPublisher implements Publisher using RabbitMQ.
+// RabbitMQPublisher publishes with publisher confirms and reconnects lazily:
+// a broker restart costs one failed publish, which the outbox relay retries.
 type RabbitMQPublisher struct {
-	conn     *amqp.Connection
-	channel  *amqp.Channel
-	exchange string
-	logger   *slog.Logger
+	url    string
+	logger *slog.Logger
+
+	mu   sync.Mutex // serialises publishes so confirms map 1:1 to messages
+	conn *amqp.Connection
+	ch   *amqp.Channel
 }
 
-// NewRabbitMQPublisher creates a new RabbitMQ publisher.
+// NewRabbitMQPublisher connects once up front so misconfiguration fails at startup.
 func NewRabbitMQPublisher(url string, logger *slog.Logger) (*RabbitMQPublisher, error) {
-	// Connect to RabbitMQ
-	conn, err := amqp.Dial(url)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to RabbitMQ: %w", err)
+	p := &RabbitMQPublisher{url: url, logger: logger}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.connectLocked(); err != nil {
+		return nil, err
 	}
-
-	// Open channel
-	channel, err := conn.Channel()
-	if err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("failed to open channel: %w", err)
-	}
-
-	// Declare exchange
-	err = channel.ExchangeDeclare(
-		ExchangeName, // name
-		"fanout",     // type
-		true,         // durable
-		false,        // auto-deleted
-		false,        // internal
-		false,        // no-wait
-		nil,          // arguments
-	)
-	if err != nil {
-		channel.Close()
-		conn.Close()
-		return nil, fmt.Errorf("failed to declare exchange: %w", err)
-	}
-
-	// Declare queue
-	queue, err := channel.QueueDeclare(
-		QueueName, // name
-		true,      // durable
-		false,     // delete when unused
-		false,     // exclusive
-		false,     // no-wait
-		nil,       // arguments
-	)
-	if err != nil {
-		channel.Close()
-		conn.Close()
-		return nil, fmt.Errorf("failed to declare queue: %w", err)
-	}
-
-	// Bind queue to exchange
-	err = channel.QueueBind(
-		queue.Name,   // queue name
-		RoutingKey,   // routing key
-		ExchangeName, // exchange
-		false,        // no-wait
-		nil,          // arguments
-	)
-	if err != nil {
-		channel.Close()
-		conn.Close()
-		return nil, fmt.Errorf("failed to bind queue: %w", err)
-	}
-
-	logger.Info("RabbitMQ publisher initialized",
-		"exchange", ExchangeName,
-		"queue", QueueName,
-	)
-
-	return &RabbitMQPublisher{
-		conn:     conn,
-		channel:  channel,
-		exchange: ExchangeName,
-		logger:   logger,
-	}, nil
+	logger.Info("RabbitMQ publisher initialized", "exchange", ExchangeName, "queue", QueueName)
+	return p, nil
 }
 
-// Publish sends a message to the queue.
-func (p *RabbitMQPublisher) Publish(ctx context.Context, msg *models.QueueMessage) error {
-	body, err := json.Marshal(msg)
+func (p *RabbitMQPublisher) connectLocked() error {
+	conn, err := amqp.Dial(p.url) // amqps:// URLs get TLS automatically
 	if err != nil {
-		return fmt.Errorf("failed to marshal message: %w", err)
+		return fmt.Errorf("connecting to RabbitMQ: %w", err)
+	}
+	ch, err := conn.Channel()
+	if err != nil {
+		conn.Close()
+		return fmt.Errorf("opening channel: %w", err)
+	}
+	if err := ch.Confirm(false); err != nil {
+		conn.Close()
+		return fmt.Errorf("enabling publisher confirms: %w", err)
+	}
+	if err := declareTopology(ch); err != nil {
+		conn.Close()
+		return err
+	}
+	p.conn, p.ch = conn, ch
+	return nil
+}
+
+func declareTopology(ch *amqp.Channel) error {
+	if err := ch.ExchangeDeclare(ExchangeName, "fanout", true, false, false, false, nil); err != nil {
+		return fmt.Errorf("declaring exchange: %w", err)
+	}
+	if _, err := ch.QueueDeclare(QueueName, true, false, false, false, nil); err != nil {
+		return fmt.Errorf("declaring queue: %w", err)
+	}
+	if err := ch.QueueBind(QueueName, RoutingKey, ExchangeName, false, nil); err != nil {
+		return fmt.Errorf("binding queue: %w", err)
+	}
+	return nil
+}
+
+// Publish sends one JSON message and waits for the broker's confirm.
+func (p *RabbitMQPublisher) Publish(ctx context.Context, body []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.ch == nil || p.ch.IsClosed() {
+		p.resetLocked()
+		if err := p.connectLocked(); err != nil {
+			return err
+		}
+		p.logger.Info("RabbitMQ publisher reconnected")
 	}
 
-	err = p.channel.PublishWithContext(ctx,
-		p.exchange, // exchange
-		RoutingKey, // routing key
-		false,      // mandatory
-		false,      // immediate
+	confirm, err := p.ch.PublishWithDeferredConfirmWithContext(ctx, ExchangeName, RoutingKey, false, false,
 		amqp.Publishing{
 			ContentType:  "application/json",
 			DeliveryMode: amqp.Persistent,
 			Timestamp:    time.Now(),
 			Body:         body,
-		},
-	)
+		})
 	if err != nil {
-		return fmt.Errorf("failed to publish message: %w", err)
+		p.resetLocked()
+		return fmt.Errorf("publishing: %w", err)
 	}
-
-	p.logger.Debug("Message published",
-		"event_id", msg.EventID,
-		"source_type", msg.SourceType,
-	)
-
+	acked, err := confirm.WaitContext(ctx)
+	if err != nil {
+		p.resetLocked()
+		return fmt.Errorf("waiting for confirm: %w", err)
+	}
+	if !acked {
+		return ErrNacked
+	}
 	return nil
 }
 
-// Close closes the RabbitMQ connection.
+// Connected reports whether the publisher holds an open channel.
+func (p *RabbitMQPublisher) Connected() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ch != nil && !p.ch.IsClosed()
+}
+
+func (p *RabbitMQPublisher) resetLocked() {
+	if p.conn != nil {
+		if err := p.conn.Close(); err != nil && !errors.Is(err, amqp.ErrClosed) {
+			p.logger.Warn("closing RabbitMQ connection", "error", err)
+		}
+	}
+	p.conn, p.ch = nil, nil
+}
+
+// Close closes the connection.
 func (p *RabbitMQPublisher) Close() error {
-	if err := p.channel.Close(); err != nil {
-		p.logger.Error("Failed to close channel", "error", err)
-	}
-	if err := p.conn.Close(); err != nil {
-		return fmt.Errorf("failed to close connection: %w", err)
-	}
-	p.logger.Info("RabbitMQ connection closed")
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.resetLocked()
 	return nil
 }
