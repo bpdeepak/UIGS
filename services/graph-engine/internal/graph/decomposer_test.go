@@ -48,6 +48,7 @@ func TestDecompose_VC(t *testing.T) {
 		IssuerName:   "Example University",
 		Type:         "UniversityDegreeCredential",
 		IssuanceDate: "2024-01-15T00:00:00Z",
+		Source:       "VC",
 	}
 	if got.Credential != wantCred {
 		t.Errorf("credential = %+v, want %+v", got.Credential, wantCred)
@@ -127,5 +128,22 @@ func TestDecompose_Errors(t *testing.T) {
 				t.Errorf("err = %v, want %v (and ErrInvalidEvent)", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestDecompose_RecordsSource(t *testing.T) {
+	for _, src := range []models.SourceType{models.SourceTypeVC, models.SourceTypeOIDC} {
+		msg := models.QueueMessage{EventID: "e", UserID: "u", SourceType: src, Payload: map[string]any{
+			"iss": "https://accounts.google.com", "sub": "1", "email": "a@b.c",
+			"issuer": "did:example:x", "issuanceDate": "2024-01-01",
+			"credentialSubject": map[string]any{"name": "A"},
+		}}
+		d, err := Decompose(msg)
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		if d.Credential.Source != string(src) {
+			t.Errorf("Source = %q, want %q", d.Credential.Source, src)
+		}
 	}
 }

@@ -65,7 +65,7 @@ func run(logger *slog.Logger) error {
 	var (
 		workers  sync.WaitGroup
 		hooks    graph.Hooks
-		resolver = &gql.Resolver{Store: store}
+		resolver = &gql.Resolver{Store: store, ManualProcessing: cfg.ManualProcessing}
 	)
 	if rdb := connectRedis(ctx, cfg.RedisURL, logger); rdb != nil {
 		defer rdb.Close()

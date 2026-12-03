@@ -25,6 +25,9 @@ type Credential struct {
 	Type           string
 	IssuanceDate   string
 	ExpirationDate string
+	// Source is the queue source type. Only OIDC events come from a verified
+	// sign-in callback; everything else is user-supplied.
+	Source string
 }
 
 // Claim is one atomic attribute=value fact asserted by a credential.
@@ -70,6 +73,7 @@ func Decompose(msg models.QueueMessage) (Decomposition, error) {
 		Type:           credentialType(payload["type"]),
 		IssuanceDate:   stringField(payload, "issuanceDate"),
 		ExpirationDate: stringField(payload, "expirationDate"),
+		Source:         string(msg.SourceType),
 	}
 
 	var claims []Claim

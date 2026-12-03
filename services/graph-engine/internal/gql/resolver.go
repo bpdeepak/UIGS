@@ -37,7 +37,13 @@ type Resolver struct {
 	Store GraphReader
 	Queue QueueDrainer
 	Cache GraphCache // nil disables caching
+	// ManualProcessing enables processPendingEvents; it drains the shared queue,
+	// so it is a dev helper and production config refuses it.
+	ManualProcessing bool
 }
+
+// maxDrainBatch caps processPendingEvents so one request can't hold the queue.
+const maxDrainBatch = 100
 
 // currentUser returns the caller from the auth middleware. The legacy userId
 // argument is accepted only when it names the caller, so old clients keep working.

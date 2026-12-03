@@ -32,6 +32,7 @@ func TestLoad_ProductionHappyPath(t *testing.T) {
 func TestLoad_ProductionRejectsUnsafeSettings(t *testing.T) {
 	tests := []struct{ name, key, value string }{
 		{"anonymous fallback", "ALLOW_ANONYMOUS_DEV", "true"},
+		{"manual queue drain", "MANUAL_PROCESSING", "true"},
 		{"wildcard cors", "CORS_ALLOWED_ORIGINS", "*"},
 		{"short jwt secret", "JWT_SECRET", "short"},
 		{"plaintext bolt", "NEO4J_URI", "bolt://abcd.databases.neo4j.io"},
@@ -50,12 +51,20 @@ func TestLoad_ProductionRejectsUnsafeSettings(t *testing.T) {
 }
 
 func TestLoad_DevelopmentDefaultsWork(t *testing.T) {
-	t.Setenv("APP_ENV", "")
+	t.Setenv("APP_ENV", "development")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("dev defaults rejected: %v", err)
 	}
 	if !cfg.PlaygroundEnabled {
 		t.Error("playground should default on in development")
+	}
+}
+
+func TestLoad_UnsetAppEnvFailsClosed(t *testing.T) {
+	t.Setenv("APP_ENV", "")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "JWT_SECRET") {
+		t.Fatalf("err = %v; an unset APP_ENV must mean production and reject the dev JWT secret", err)
 	}
 }

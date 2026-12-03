@@ -28,6 +28,10 @@ type Options struct {
 func NewRouter(res *gql.Resolver, opts Options, logger *slog.Logger) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	// Trust no proxy: ClientIP in logs is the TCP peer, not a client-chosen header.
+	if err := r.SetTrustedProxies(nil); err != nil {
+		logger.Error("disabling proxy trust", "error", err)
+	}
 	r.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.CORS(opts.AllowedOrigins))
 	requireAuth := auth.Require(opts.Tokens, opts.Auth)
 
@@ -60,15 +64,17 @@ func NewRouter(res *gql.Resolver, opts Options, logger *slog.Logger) *gin.Engine
 		c.JSON(status, gin.H{"ready": neoReady && rabbitReady, "neo4j": readiness(neoReady), "rabbitmq": readiness(rabbitReady)})
 	})
 
-	// Kept for the Makefile's `make process` target.
-	r.POST("/process", requireAuth, func(c *gin.Context) {
-		n, err := res.Queue.Drain(c.Request.Context(), 100)
-		if err != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"success": false, "messages_processed": n, "error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "messages_processed": n})
-	})
+	// Dev helper for `make process`; production config keeps it off.
+	if res.ManualProcessing {
+		r.POST("/process", requireAuth, func(c *gin.Context) {
+			n, err := res.Queue.Drain(c.Request.Context(), 100)
+			if err != nil {
+				c.JSON(http.StatusBadGateway, gin.H{"success": false, "messages_processed": n, "error": err.Error()})
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"success": true, "messages_processed": n})
+		})
+	}
 
 	return r
 }

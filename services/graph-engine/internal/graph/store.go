@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+	"github.com/uigs/pkg/models"
 )
 
 // Node is a graph node as returned to API clients.
@@ -149,7 +150,8 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition) 
 		CREATE (c:Credential {
 			node_id: randomUUID(), event_id: $event_id, issuer: $issuer, issuer_name: $issuer_name,
 			credential_type: $credential_type, issuance_date: $issuance_date,
-			expiration_date: $expiration_date, status: 'active', created_at: datetime()
+			expiration_date: $expiration_date, source_type: $source_type,
+			issuer_verified: $issuer_verified, status: 'active', created_at: datetime()
 		})
 		CREATE (c)-[:BELONGS_TO {edge_id: randomUUID(), created_at: datetime()}]->(u)
 		RETURN c.node_id AS node_id`,
@@ -161,6 +163,8 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition) 
 			"credential_type": d.Credential.Type,
 			"issuance_date":   d.Credential.IssuanceDate,
 			"expiration_date": d.Credential.ExpirationDate,
+			"source_type":     d.Credential.Source,
+			"issuer_verified": d.Credential.Source == string(models.SourceTypeOIDC),
 		})
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("creating credential: %w", err)

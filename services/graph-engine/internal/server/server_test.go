@@ -124,7 +124,7 @@ func newTestServer(t *testing.T, store *fakeStore, queue *fakeQueue, strict bool
 	if !strict {
 		opts.Auth.AnonymousUserID = anonUser
 	}
-	res := &gql.Resolver{Store: store, Queue: queue, Cache: &fakeCache{}}
+	res := &gql.Resolver{Store: store, Queue: queue, Cache: &fakeCache{}, ManualProcessing: true}
 	srv := httptest.NewServer(NewRouter(res, opts, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	t.Cleanup(srv.Close)
 	return testServer{Server: srv, tokens: tokens}
@@ -370,5 +370,40 @@ func TestPlaygroundIsOffUnlessEnabled(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("/playground = %d, want 404 when disabled", resp.StatusCode)
+	}
+}
+
+func TestManualProcessing_Guards(t *testing.T) {
+	queue := &fakeQueue{connected: true}
+	srv := newTestServer(t, &fakeStore{}, queue, false)
+	for _, n := range []int{0, -1, 101, 1_000_000} {
+		_, out := doGraphQL(t, srv.URL, "", frontendProcess, map[string]any{"maxMessages": n})
+		if code := errorCode(t, out); code != "BAD_USER_INPUT" {
+			t.Errorf("maxMessages=%d: code %q, want BAD_USER_INPUT", n, code)
+		}
+	}
+	if queue.drained != 0 {
+		t.Errorf("queue drained %d with invalid sizes", queue.drained)
+	}
+
+	// Production leaves ManualProcessing off.
+	tokens, _ := auth.NewTokens(testSecret, time.Minute)
+	off := &gql.Resolver{Store: &fakeStore{}, Queue: queue}
+	strict := httptest.NewServer(NewRouter(off, Options{Tokens: tokens}, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	t.Cleanup(strict.Close)
+	token, _ := tokens.Issue("user-7", time.Now())
+	_, out := doGraphQL(t, strict.URL, token, frontendProcess, map[string]any{"maxMessages": 5})
+	if code := errorCode(t, out); code != "FORBIDDEN" {
+		t.Errorf("disabled mutation code = %q, want FORBIDDEN", code)
+	}
+	req, _ := http.NewRequest(http.MethodPost, strict.URL+"/process", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("/process = %d, want 404 when disabled", resp.StatusCode)
 	}
 }

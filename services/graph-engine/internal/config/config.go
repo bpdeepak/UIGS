@@ -26,20 +26,23 @@ type Config struct {
 	AllowAnonymous    bool
 	AllowedOrigins    []string
 	PlaygroundEnabled bool
+	// ManualProcessing exposes processPendingEvents and /process (dev helpers).
+	ManualProcessing bool
 
 	MaxRetries int
 }
 
 // Load reads the environment and rejects unsafe production settings.
 func Load() (Config, error) {
-	appEnv := envx.String("APP_ENV", "development")
+	appEnv := envx.AppEnv()
 	prod := appEnv == envx.Production
 
 	port, err1 := envx.Int("PORT", 8082)
 	retries, err2 := envx.Int("CONSUMER_MAX_RETRIES", 3)
 	anonymous, err3 := envx.Bool("ALLOW_ANONYMOUS_DEV", false)
 	playground, err4 := envx.Bool("GRAPHQL_PLAYGROUND", !prod)
-	if err := errors.Join(err1, err2, err3, err4); err != nil {
+	manual, err5 := envx.Bool("MANUAL_PROCESSING", !prod)
+	if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
 		return Config{}, err
 	}
 
@@ -55,6 +58,7 @@ func Load() (Config, error) {
 		AllowAnonymous:    anonymous,
 		AllowedOrigins:    splitList(envx.String("CORS_ALLOWED_ORIGINS", envx.String("FRONTEND_URL", "http://localhost:3000"))),
 		PlaygroundEnabled: playground,
+		ManualProcessing:  manual,
 		MaxRetries:        retries,
 	}
 	return cfg, cfg.validate()
@@ -71,6 +75,10 @@ func (c Config) validate() error {
 	var errs []error
 	if err := envx.ValidateProduction(c.AppEnv, map[string]string{"JWT_SECRET": c.JWTSecret}, urls); err != nil {
 		errs = append(errs, err)
+	}
+	if c.ManualProcessing {
+		// Draining the shared queue is not scoped to one user, so no user may trigger it in production.
+		errs = append(errs, errors.New("MANUAL_PROCESSING must be false in production"))
 	}
 	if c.AllowAnonymous {
 		errs = append(errs, errors.New("ALLOW_ANONYMOUS_DEV must be false in production"))

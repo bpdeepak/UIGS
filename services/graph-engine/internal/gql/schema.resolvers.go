@@ -15,6 +15,12 @@ import (
 
 // ProcessPendingEvents is the resolver for the processPendingEvents field.
 func (r *mutationResolver) ProcessPendingEvents(ctx context.Context, maxMessages int) (*ProcessingResult, error) {
+	if !r.ManualProcessing {
+		return nil, codedError("manual processing is disabled; the queue consumer applies events automatically", "FORBIDDEN")
+	}
+	if maxMessages < 1 || maxMessages > maxDrainBatch {
+		return nil, codedError("maxMessages must be between 1 and 100", "BAD_USER_INPUT")
+	}
 	processed, err := r.Queue.Drain(ctx, maxMessages)
 	if err != nil {
 		return &ProcessingResult{Success: false, MessagesProcessed: processed, Errors: []string{err.Error()}}, nil
