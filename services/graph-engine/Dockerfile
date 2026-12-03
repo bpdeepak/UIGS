@@ -1,35 +1,29 @@
-# Build stage
-FROM python:3.11-slim AS builder
+# Build context is the repo root so the shared ./pkg module is available.
+FROM golang:1.26-alpine AS builder
+
+WORKDIR /src
+
+# Module files first so dependency downloads are cached between code changes.
+COPY pkg/go.mod pkg/go.sum ./pkg/
+COPY services/graph-engine/go.mod services/graph-engine/go.sum ./services/graph-engine/
+WORKDIR /src/services/graph-engine
+RUN go mod download
+
+WORKDIR /src
+COPY pkg ./pkg
+COPY services/graph-engine ./services/graph-engine
+WORKDIR /src/services/graph-engine
+RUN CGO_ENABLED=0 GOWORK=off go build -trimpath -ldflags="-s -w" -o /out/graph-engine ./cmd/server
+
+FROM alpine:3.21
 
 WORKDIR /app
+RUN apk add --no-cache ca-certificates tzdata && adduser -D -g '' appuser
+COPY --from=builder /out/graph-engine .
+USER appuser
 
-# Install build dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy requirements and install dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Runtime stage
-FROM python:3.11-slim
-
-WORKDIR /app
-
-# Copy installed packages from builder
-COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
-COPY --from=builder /usr/local/bin /usr/local/bin
-
-# Copy application code
-COPY . .
-
-# Expose port
 EXPOSE 8082
-
-# Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD python -c "import httpx; httpx.get('http://localhost:8082/health')" || exit 1
+    CMD wget -q --spider http://localhost:8082/health || exit 1
 
-# Run the application
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8082"]
+CMD ["./graph-engine"]

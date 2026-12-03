@@ -16,6 +16,7 @@ volumes/
 *.test
 *.out
 go.work
+go.work.sum
 
 # Python
 __pycache__/
