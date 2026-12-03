@@ -14,6 +14,18 @@ import (
 // Production is the APP_ENV value that turns on the safety checks.
 const Production = "production"
 
+// AppEnv reads APP_ENV. Only "development" and "test" skip the production
+// checks; unset or unknown values count as production, so a forgotten variable
+// on a server fails closed instead of running with built-in dev secrets.
+func AppEnv() string {
+	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV"))); v {
+	case "development", "test":
+		return v
+	default:
+		return Production
+	}
+}
+
 // String returns the variable or a fallback when unset or empty.
 func String(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {

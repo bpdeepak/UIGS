@@ -74,8 +74,8 @@ dev:
 	docker compose up -d postgres neo4j rabbitmq redis
 	@echo ""
 	@echo "Infrastructure started. Now run services locally:"
-	@echo "  Ingestion:    cd services/ingestion && ALLOW_ANONYMOUS_DEV=true REDIS_URL=redis://localhost:6379/0 go run ./cmd/server"
-	@echo "  Graph Engine: cd services/graph-engine && ALLOW_ANONYMOUS_DEV=true REDIS_URL=redis://localhost:6379/0 go run ./cmd/server"
+	@echo "  Ingestion:    cd services/ingestion && APP_ENV=development ALLOW_ANONYMOUS_DEV=true REDIS_URL=redis://localhost:6379/0 go run ./cmd/server"
+	@echo "  Graph Engine: cd services/graph-engine && APP_ENV=development ALLOW_ANONYMOUS_DEV=true REDIS_URL=redis://localhost:6379/0 go run ./cmd/server"
 	@echo "  Frontend:     cd services/frontend && npm run dev"
 	@echo ""
 

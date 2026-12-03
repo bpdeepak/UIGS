@@ -69,3 +69,16 @@ func TestValidateProduction(t *testing.T) {
 		})
 	}
 }
+
+func TestAppEnv_FailsClosed(t *testing.T) {
+	tests := map[string]string{
+		"development": "development", " Test ": "test", "": Production,
+		"prod": Production, "staging": Production, "production": Production,
+	}
+	for in, want := range tests {
+		t.Setenv("APP_ENV", in)
+		if got := AppEnv(); got != want {
+			t.Errorf("AppEnv() with %q = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -1,4 +1,6 @@
 services:
+  # Every port binds to 127.0.0.1: the dev passwords and ALLOW_ANONYMOUS_DEV below
+  # must not be reachable from other machines on the network.
   # =============================================================================
   # INFRASTRUCTURE SERVICES
   # =============================================================================
@@ -12,7 +14,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-uigs_password_2024}
       POSTGRES_DB: ${POSTGRES_DB:-uigs_audit}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       # Schema comes from the ingestion service's migrations, not an init script.
       - postgres_data:/var/lib/postgresql/data
@@ -33,8 +35,8 @@ services:
       NEO4J_PLUGINS: '["apoc"]'
       NEO4J_dbms_security_procedures_unrestricted: apoc.*
     ports:
-      - "7474:7474"  # HTTP
-      - "7687:7687"  # Bolt
+      - "127.0.0.1:7474:7474"  # HTTP
+      - "127.0.0.1:7687:7687"  # Bolt
     volumes:
       - neo4j_data:/data
       - neo4j_logs:/logs
@@ -54,8 +56,8 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-uigs_rabbit}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rabbit_password_2024}
     ports:
-      - "5672:5672"   # AMQP
-      - "15672:15672" # Management UI
+      - "127.0.0.1:5672:5672"   # AMQP
+      - "127.0.0.1:15672:15672" # Management UI
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -72,7 +74,7 @@ services:
     container_name: uigs-redis
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -105,7 +107,7 @@ services:
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
     ports:
-      - "${INGESTION_PORT:-8081}:${INGESTION_PORT:-8081}"
+      - "127.0.0.1:${INGESTION_PORT:-8081}:${INGESTION_PORT:-8081}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -135,7 +137,7 @@ services:
       - ALLOW_ANONYMOUS_DEV=${ALLOW_ANONYMOUS_DEV:-true}
       - FRONTEND_URL=http://localhost:${FRONTEND_PORT:-3000}
     ports:
-      - "${GRAPH_ENGINE_PORT:-8082}:${GRAPH_ENGINE_PORT:-8082}"
+      - "127.0.0.1:${GRAPH_ENGINE_PORT:-8082}:${GRAPH_ENGINE_PORT:-8082}"
     depends_on:
       neo4j:
         condition: service_healthy
@@ -157,7 +159,7 @@ services:
       - NEXT_PUBLIC_GRAPHQL_URL=http://localhost:8082/graphql
       - NEXT_PUBLIC_INGESTION_URL=http://localhost:8081
     ports:
-      - "${FRONTEND_PORT:-3000}:3000"
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     depends_on:
       - ingestion
       - graph-engine
