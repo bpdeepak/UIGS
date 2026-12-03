@@ -1,0 +1,173 @@
+// Command server runs the UIGS graph engine: queue consumer plus GraphQL API.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"github.com/uigs/graph-engine/internal/cache"
+	"github.com/uigs/graph-engine/internal/config"
+	"github.com/uigs/graph-engine/internal/consumer"
+	"github.com/uigs/graph-engine/internal/expiry"
+	"github.com/uigs/graph-engine/internal/gql"
+	"github.com/uigs/graph-engine/internal/graph"
+	"github.com/uigs/graph-engine/internal/server"
+	"github.com/uigs/pkg/auth"
+	"github.com/uigs/pkg/redisx"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(logger)
+
+	if err := run(logger); err != nil {
+		logger.Error("graph engine exited", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	// Only Verify is used here; the TTL matters to ingestion, which issues tokens.
+	tokens, err := auth.NewTokens(cfg.JWTSecret, 15*time.Minute)
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	store, err := connectNeo4j(ctx, cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := store.Close(context.Background()); err != nil {
+			logger.Error("closing neo4j", "error", err)
+		}
+	}()
+	if err := store.EnsureSchema(ctx); err != nil {
+		return err
+	}
+
+	var (
+		workers  sync.WaitGroup
+		hooks    graph.Hooks
+		resolver = &gql.Resolver{Store: store}
+	)
+	if rdb := connectRedis(ctx, cfg.RedisURL, logger); rdb != nil {
+		defer rdb.Close()
+		graphCache := cache.New(rdb, time.Minute, logger)
+		resolver.Cache = graphCache
+		scheduler := expiry.New(rdb, store, graphCache.Invalidate, logger)
+		hooks.GraphChanged = graphCache.Invalidate
+		hooks.CredentialStored = func(ctx context.Context, userID, credentialID, expirationDate string) {
+			if err := scheduler.Schedule(ctx, userID, credentialID, expirationDate); err != nil {
+				logger.Warn("credential not scheduled for expiry", "credential_id", credentialID, "error", err)
+			}
+		}
+		workers.Go(func() { scheduler.Run(ctx) })
+	}
+
+	cons := consumer.New(
+		consumer.Config{URL: cfg.RabbitMQURL, MaxRetries: cfg.MaxRetries},
+		graph.NewProcessor(store, hooks, logger),
+		func(err error) bool { return errors.Is(err, graph.ErrInvalidEvent) },
+		logger,
+	)
+	resolver.Queue = cons
+	workers.Go(func() {
+		if err := cons.Run(ctx); err != nil {
+			logger.Error("consumer stopped", "error", err)
+		}
+	})
+
+	authOpts := auth.Options{}
+	if cfg.AllowAnonymous {
+		authOpts.AnonymousUserID = config.DemoUserID
+		logger.Warn("ALLOW_ANONYMOUS_DEV is on: requests without a token act as the demo user")
+	}
+	srv := &http.Server{
+		Addr: fmt.Sprintf(":%d", cfg.Port),
+		Handler: server.NewRouter(resolver, server.Options{
+			Tokens: tokens, Auth: authOpts, AllowedOrigins: cfg.AllowedOrigins, Playground: cfg.PlaygroundEnabled,
+		}, logger),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	serveErr := make(chan error, 1)
+	go func() {
+		logger.Info("graph engine listening", "port", cfg.Port, "env", cfg.AppEnv, "graphql", "/graphql")
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- err
+		}
+		close(serveErr)
+	}()
+
+	select {
+	case <-ctx.Done():
+	case err := <-serveErr:
+		if err != nil {
+			stop()
+			workers.Wait()
+			return fmt.Errorf("http server: %w", err)
+		}
+	}
+
+	logger.Info("stopping")
+	stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(stopCtx); err != nil {
+		logger.Error("http server stop", "error", err)
+	}
+	workers.Wait()
+	return nil
+}
+
+// connectRedis returns nil (cache and expiry off) if Redis is not configured or unreachable.
+func connectRedis(ctx context.Context, url string, logger *slog.Logger) *redis.Client {
+	if url == "" {
+		logger.Warn("REDIS_URL not set: graph cache and credential expiry are off")
+		return nil
+	}
+	rdb, err := redisx.Connect(ctx, url)
+	if err != nil {
+		logger.Warn("redis unavailable: graph cache and credential expiry are off", "error", err)
+		return nil
+	}
+	return rdb
+}
+
+// connectNeo4j retries because Neo4j's HTTP healthcheck can pass before Bolt accepts connections.
+func connectNeo4j(ctx context.Context, cfg config.Config, logger *slog.Logger) (*graph.Store, error) {
+	var lastErr error
+	for attempt := 1; attempt <= 10; attempt++ {
+		store, err := graph.NewStore(ctx, cfg.Neo4jURI, cfg.Neo4jUser, cfg.Neo4jPassword)
+		if err == nil {
+			return store, nil
+		}
+		lastErr = err
+		logger.Warn("neo4j not ready", "attempt", attempt, "error", err)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
+	return nil, lastErr
+}

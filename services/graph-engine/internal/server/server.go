@@ -1,0 +1,81 @@
+// Package server builds the graph engine's HTTP router.
+package server
+
+import (
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/99designs/gqlgen/graphql/handler"
+	"github.com/99designs/gqlgen/graphql/handler/extension"
+	"github.com/99designs/gqlgen/graphql/handler/transport"
+	"github.com/99designs/gqlgen/graphql/playground"
+	"github.com/gin-gonic/gin"
+	"github.com/uigs/graph-engine/internal/gql"
+	"github.com/uigs/pkg/auth"
+	"github.com/uigs/pkg/httpx"
+)
+
+// Options configure the router.
+type Options struct {
+	Tokens         *auth.Tokens
+	Auth           auth.Options
+	AllowedOrigins []string
+	Playground     bool
+}
+
+// NewRouter exposes /graphql plus the health, readiness and manual-processing endpoints.
+func NewRouter(res *gql.Resolver, opts Options, logger *slog.Logger) *gin.Engine {
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	r.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.CORS(opts.AllowedOrigins))
+	requireAuth := auth.Require(opts.Tokens, opts.Auth)
+
+	gqlServer := handler.New(gql.NewExecutableSchema(gql.Config{Resolvers: res}))
+	gqlServer.AddTransport(transport.GET{})
+	gqlServer.AddTransport(transport.POST{})
+	gqlServer.Use(extension.Introspection{})
+
+	// Preflights never reach requireAuth: the CORS middleware answers OPTIONS first.
+	r.GET("/graphql", requireAuth, gin.WrapH(gqlServer))
+	r.POST("/graphql", requireAuth, gin.WrapH(gqlServer))
+	if opts.Playground {
+		r.GET("/playground", gin.WrapH(playground.Handler("UIGS Graph Engine", "/graphql")))
+	}
+
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{
+			"status": "healthy", "service": "graph-engine", "version": "2.0.0",
+			"timestamp": time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+
+	r.GET("/ready", func(c *gin.Context) {
+		neoReady := res.Store.Ping(c.Request.Context()) == nil
+		rabbitReady := res.Queue.Connected()
+		status := http.StatusOK
+		if !neoReady || !rabbitReady {
+			status = http.StatusServiceUnavailable
+		}
+		c.JSON(status, gin.H{"ready": neoReady && rabbitReady, "neo4j": readiness(neoReady), "rabbitmq": readiness(rabbitReady)})
+	})
+
+	// Kept for the Makefile's `make process` target.
+	r.POST("/process", requireAuth, func(c *gin.Context) {
+		n, err := res.Queue.Drain(c.Request.Context(), 100)
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"success": false, "messages_processed": n, "error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "messages_processed": n})
+	})
+
+	return r
+}
+
+func readiness(ok bool) string {
+	if ok {
+		return "ready"
+	}
+	return "not_ready"
+}
