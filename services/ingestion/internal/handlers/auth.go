@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/mail"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -134,6 +135,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	var req credentialsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		errorJSON(c, http.StatusBadRequest, "invalid_request", "email and password are required")
+		return
+	}
+	// Per-account limit stops password guessing spread across many IPs.
+	if !allow(c, h.limiter, h.logger, "login-email:"+strings.ToLower(strings.TrimSpace(req.Email)), 5) {
 		return
 	}
 	user, err := h.users.UserByEmail(c.Request.Context(), req.Email)

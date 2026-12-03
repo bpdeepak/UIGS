@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -186,7 +187,7 @@ func newHarness(t *testing.T, perMinute int) *harness {
 
 	h := &harness{events: newFakeEvents(), users: newFakeUsers(), kicker: &countingKicker{}, tokens: tokens}
 	ingest := NewIngestHandler(h.events, h.kicker, limiter, redisx.NewIdempotency(rdb, time.Hour), IngestLimits{PerMinute: perMinute}, quiet())
-	authH, err := NewAuthHandler(h.users, tokens, AuthConfig{DemoUserID: "demo-user"}, nil, quiet())
+	authH, err := NewAuthHandler(h.users, tokens, AuthConfig{DemoUserID: "demo-user"}, limiter, quiet())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,6 +285,10 @@ func TestIngest_Rejections(t *testing.T) {
 	h := newHarness(t, 30)
 	badVC := sampleVC()
 	delete(badVC["payload"].(map[string]any), "issuer")
+	googleVC := sampleVC()
+	googleVC["payload"].(map[string]any)["issuer"] = map[string]any{"id": "HTTPS://Accounts.Google.com/"}
+	oidcTypedVC := sampleVC()
+	oidcTypedVC["payload"].(map[string]any)["type"] = []any{"VerifiableCredential", "OIDCCredential"}
 
 	tests := []struct {
 		name   string
@@ -294,6 +299,8 @@ func TestIngest_Rejections(t *testing.T) {
 		{"no token", "", sampleVC(), http.StatusUnauthorized},
 		{"oidc cannot be posted directly", h.bearer(t, "u"), map[string]any{"source_type": "OIDC", "payload": map[string]any{"iss": "https://accounts.google.com"}}, http.StatusUnprocessableEntity},
 		{"invalid vc", h.bearer(t, "u"), badVC, http.StatusUnprocessableEntity},
+		{"vc posing as google sign-in", h.bearer(t, "u"), googleVC, http.StatusUnprocessableEntity},
+		{"vc typed as oidc credential", h.bearer(t, "u"), oidcTypedVC, http.StatusUnprocessableEntity},
 		{"unknown source type", h.bearer(t, "u"), map[string]any{"source_type": "X", "payload": map[string]any{}}, http.StatusBadRequest},
 	}
 	for _, tc := range tests {
@@ -469,5 +476,20 @@ func TestLogoutRevokesSession(t *testing.T) {
 	}
 	if w := h.do(http.MethodPost, "/auth/refresh", "", nil, []*http.Cookie{refresh}, nil); w.Code != http.StatusUnauthorized {
 		t.Errorf("refresh after logout = %d, want 401", w.Code)
+	}
+}
+
+func TestLogin_PerEmailLimitSurvivesIPRotation(t *testing.T) {
+	h := newHarness(t, 30)
+	bad := map[string]any{"email": "Ana@Example.com ", "password": "wrong password!!"}
+	for i := range 5 {
+		ip := map[string]string{"X-Forwarded-For": fmt.Sprintf("203.0.113.%d", i)}
+		if w := h.do(http.MethodPost, "/auth/login", "", bad, nil, ip); w.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d = %d, want 401", i+1, w.Code)
+		}
+	}
+	ip := map[string]string{"X-Forwarded-For": "198.51.100.9"}
+	if w := h.do(http.MethodPost, "/auth/login", "", bad, nil, ip); w.Code != http.StatusTooManyRequests {
+		t.Errorf("6th attempt from a new IP = %d, want 429", w.Code)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -229,7 +230,22 @@ func validateVC(payload map[string]any) error {
 	if !vc.IsValid() {
 		return errors.New("credential needs @context, type, issuer, issuanceDate and credentialSubject")
 	}
+	if reservedIssuers[strings.TrimRight(strings.ToLower(strings.TrimSpace(vc.GetIssuerID())), "/")] {
+		return errors.New("issuer is reserved for sign-in providers; sign in with that provider instead")
+	}
+	for _, t := range vc.Type {
+		if t == "OIDCCredential" {
+			return errors.New("OIDCCredential is created by sign-in, not uploaded")
+		}
+	}
 	return nil
+}
+
+// reservedIssuers are identity providers whose credentials only the sign-in
+// callback may create, so an upload can't pose as a verified login.
+var reservedIssuers = map[string]bool{
+	"https://accounts.google.com": true,
+	"accounts.google.com":         true,
 }
 
 func checksum(data []byte) string {

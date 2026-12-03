@@ -106,6 +106,12 @@ func run(logger *slog.Logger) error {
 
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
+	// Gin trusts every proxy by default, which lets clients pick their own IP and
+	// dodge per-IP rate limits.
+	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+		return fmt.Errorf("TRUSTED_PROXIES: %w", err)
+	}
+	router.TrustedPlatform = cfg.ClientIPHeader
 	router.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.CORS(cfg.AllowedOrigins))
 
 	router.GET("/health", handlers.HandleHealth)

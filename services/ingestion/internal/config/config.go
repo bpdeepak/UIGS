@@ -38,11 +38,18 @@ type Config struct {
 	GoogleRedirectURL  string
 
 	IngestPerMinute int
+
+	// TrustedProxies are the only peers whose X-Forwarded-For is believed; empty
+	// means the TCP peer is the client, so the header can't fake an IP.
+	TrustedProxies []string
+	// ClientIPHeader is a header the hosting platform overwrites on every request
+	// (e.g. CF-Connecting-IP). Set it only if the platform guarantees that.
+	ClientIPHeader string
 }
 
 // Load reads the environment and rejects unsafe production settings.
 func Load() (Config, error) {
-	appEnv := envx.String("APP_ENV", "development")
+	appEnv := envx.AppEnv()
 	prod := appEnv == envx.Production
 
 	port, err1 := envx.Int("PORT", 8081)
@@ -73,6 +80,8 @@ func Load() (Config, error) {
 		GoogleClientSecret: envx.String("GOOGLE_CLIENT_SECRET", ""),
 		GoogleRedirectURL:  envx.String("GOOGLE_REDIRECT_URL", "http://localhost:8081/auth/oidc/google/callback"),
 		IngestPerMinute:    perMinute,
+		TrustedProxies:     splitList(envx.String("TRUSTED_PROXIES", "")),
+		ClientIPHeader:     envx.String("CLIENT_IP_HEADER", ""),
 	}
 	return cfg, cfg.validate()
 }

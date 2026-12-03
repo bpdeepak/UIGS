@@ -51,8 +51,16 @@ func TestLoad_ProductionRejectsUnsafeSettings(t *testing.T) {
 }
 
 func TestLoad_DevelopmentDefaultsWork(t *testing.T) {
-	t.Setenv("APP_ENV", "")
+	t.Setenv("APP_ENV", "development")
 	if _, err := Load(); err != nil {
 		t.Fatalf("dev defaults rejected: %v", err)
+	}
+}
+
+func TestLoad_UnsetAppEnvFailsClosed(t *testing.T) {
+	t.Setenv("APP_ENV", "")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "JWT_SECRET") {
+		t.Fatalf("err = %v; an unset APP_ENV must mean production and reject the dev JWT secret", err)
 	}
 }
