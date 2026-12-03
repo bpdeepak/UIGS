@@ -2,9 +2,11 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -12,167 +14,233 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/uigs/ingestion/internal/models"
-	"github.com/uigs/ingestion/internal/queue"
 	"github.com/uigs/ingestion/internal/repository"
+	shared "github.com/uigs/pkg/models"
+	"github.com/uigs/pkg/redisx"
 )
+
+// EventStore is the storage the ingest handler needs.
+type EventStore interface {
+	CreateEventWithOutbox(ctx context.Context, event *models.IngestionEvent, message []byte) error
+	GetEventByID(ctx context.Context, userID, eventID string) (*models.IngestionEvent, error)
+	GetEventsByUser(ctx context.Context, userID string, limit int) ([]models.IngestionEvent, error)
+}
+
+// Kicker wakes the outbox relay.
+type Kicker interface{ Kick() }
+
+// Limiter decides whether a caller is within its request budget.
+type Limiter interface {
+	Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, error)
+}
+
+// Idempotency stores the result of requests sent with an Idempotency-Key header.
+type Idempotency interface {
+	Begin(ctx context.Context, key string) (string, error)
+	Complete(ctx context.Context, key, result string) error
+	Abort(ctx context.Context, key string) error
+}
+
+// IngestLimits are per-user request budgets.
+type IngestLimits struct {
+	PerMinute int
+}
 
 // IngestHandler handles credential ingestion requests.
 type IngestHandler struct {
-	repo   repository.EventRepository
-	queue  queue.Publisher
-	logger *slog.Logger
+	store   EventStore
+	relay   Kicker
+	limiter Limiter     // nil disables rate limiting (no Redis configured)
+	idem    Idempotency // nil disables idempotency keys
+	limits  IngestLimits
+	logger  *slog.Logger
+	now     func() time.Time
 }
 
-// NewIngestHandler creates a new ingest handler.
-func NewIngestHandler(repo repository.EventRepository, q queue.Publisher, logger *slog.Logger) *IngestHandler {
-	return &IngestHandler{
-		repo:   repo,
-		queue:  q,
-		logger: logger,
+// NewIngestHandler wires the handler. limiter and idem may be nil.
+func NewIngestHandler(store EventStore, relay Kicker, limiter Limiter, idem Idempotency, limits IngestLimits, logger *slog.Logger) *IngestHandler {
+	if limits.PerMinute <= 0 {
+		limits.PerMinute = 30
 	}
+	return &IngestHandler{store: store, relay: relay, limiter: limiter, idem: idem, limits: limits, logger: logger, now: time.Now}
 }
 
-// HandleIngest processes incoming credential ingestion requests.
+func errorJSON(c *gin.Context, status int, code, msg string) {
+	c.AbortWithStatusJSON(status, gin.H{"error": code, "message": msg})
+}
+
+// HandleIngest stores a credential and queues it for the graph engine.
 // POST /api/v1/ingest
 func (h *IngestHandler) HandleIngest(c *gin.Context) {
-	var req models.IngestionRequest
-
-	// Parse request body
-	if err := c.ShouldBindJSON(&req); err != nil {
-		h.logger.Warn("Invalid request body", "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "invalid_request",
-			"message": "Invalid request body: " + err.Error(),
-		})
-		return
-	}
-
-	// Get user ID from context (set by auth middleware)
-	// For now, use a default test user if not authenticated
+	ctx := c.Request.Context()
 	userID := c.GetString("user_id")
-	if userID == "" {
-		userID = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11" // Default test user
+
+	if !h.allow(c, "ingest:"+userID, h.limits.PerMinute) {
+		return
 	}
 
-	// Generate event ID
-	eventID := uuid.New().String()
+	var req models.IngestionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		errorJSON(c, http.StatusBadRequest, "invalid_request", "Invalid request body: "+err.Error())
+		return
+	}
+	if req.SourceType == shared.SourceTypeOIDC {
+		// OIDC events are created only by the real sign-in callback; accepting them here
+		// would let anyone post a fake "issued by accounts.google.com" identity.
+		errorJSON(c, http.StatusUnprocessableEntity, "unsupported_source", "OIDC identities are added by signing in with the provider")
+		return
+	}
+	if req.SourceType == shared.SourceTypeVC {
+		if err := validateVC(req.Payload); err != nil {
+			errorJSON(c, http.StatusUnprocessableEntity, "invalid_credential", err.Error())
+			return
+		}
+	}
 
-	// Marshal payload for storage
-	payloadBytes, err := json.Marshal(req.Payload)
+	idemKey := c.GetHeader("Idempotency-Key")
+	if idemKey != "" && h.idem != nil {
+		scoped := userID + ":" + idemKey
+		existing, err := h.idem.Begin(ctx, scoped)
+		switch {
+		case errors.Is(err, redisx.ErrInProgress):
+			errorJSON(c, http.StatusConflict, "in_progress", "A request with this Idempotency-Key is still being processed")
+			return
+		case err != nil:
+			// Redis trouble must not block ingestion: carry on without the guarantee.
+			h.logger.Warn("idempotency unavailable", "error", err)
+			idemKey = ""
+		case existing != "":
+			c.JSON(http.StatusOK, models.IngestionResponse{EventID: existing, Status: "duplicate", Message: "Already ingested"})
+			return
+		}
+	}
+
+	resp, err := h.Ingest(ctx, userID, req.SourceType, req.Payload)
 	if err != nil {
-		h.logger.Error("Failed to marshal payload", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "internal_error",
-			"message": "Failed to process payload",
-		})
+		h.logger.Error("ingest failed", "error", err, "user_id", userID)
+		if idemKey != "" && h.idem != nil {
+			if abortErr := h.idem.Abort(ctx, userID+":"+idemKey); abortErr != nil {
+				h.logger.Warn("releasing idempotency key", "error", abortErr)
+			}
+		}
+		errorJSON(c, http.StatusInternalServerError, "storage_error", "Failed to store event")
 		return
 	}
-
-	// Calculate checksum for integrity
-	checksum := calculateChecksum(payloadBytes)
-
-	// Create event
-	now := time.Now().UTC()
-	event := &models.IngestionEvent{
-		EventID:    eventID,
-		UserID:     userID,
-		SourceType: req.SourceType,
-		RawPayload: payloadBytes,
-		Checksum:   checksum,
-		CreatedAt:  now,
+	if idemKey != "" && h.idem != nil {
+		if err := h.idem.Complete(ctx, userID+":"+idemKey, resp.EventID); err != nil {
+			h.logger.Warn("storing idempotency result", "error", err)
+		}
 	}
-
-	// Store in PostgreSQL
-	if err := h.repo.CreateEvent(c.Request.Context(), event); err != nil {
-		h.logger.Error("Failed to store event", "error", err, "event_id", eventID)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "storage_error",
-			"message": "Failed to store event",
-		})
-		return
-	}
-
-	// Publish to RabbitMQ
-	queueMsg := &models.QueueMessage{
-		EventID:    eventID,
-		UserID:     userID,
-		SourceType: req.SourceType,
-		Payload:    req.Payload,
-		Timestamp:  now,
-	}
-
-	if err := h.queue.Publish(c.Request.Context(), queueMsg); err != nil {
-		h.logger.Error("Failed to publish event", "error", err, "event_id", eventID)
-		// Event is stored, but not published - log for retry mechanism
-		// For MVP, we'll continue and return success
-	}
-
-	h.logger.Info("Event ingested successfully",
-		"event_id", eventID,
-		"user_id", userID,
-		"source_type", req.SourceType,
-	)
-
-	// Return success response
-	c.JSON(http.StatusCreated, models.IngestionResponse{
-		EventID:   eventID,
-		Status:    "accepted",
-		Message:   "Credential ingested successfully",
-		CreatedAt: now,
-	})
+	c.JSON(http.StatusCreated, resp)
 }
 
-// HandleGetEvent retrieves an event by ID.
+// Ingest stores an event for userID; used by the HTTP handler and the OIDC callback.
+func (h *IngestHandler) Ingest(ctx context.Context, userID string, source shared.SourceType, payload map[string]any) (models.IngestionResponse, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return models.IngestionResponse{}, err
+	}
+	now := h.now().UTC()
+	event := &models.IngestionEvent{
+		EventID:    uuid.NewString(),
+		UserID:     userID,
+		SourceType: source,
+		RawPayload: raw,
+		Checksum:   checksum(raw),
+		CreatedAt:  now,
+	}
+	message, err := json.Marshal(shared.QueueMessage{
+		EventID: event.EventID, UserID: userID, SourceType: source, Payload: payload, Timestamp: now,
+	})
+	if err != nil {
+		return models.IngestionResponse{}, err
+	}
+	if err := h.store.CreateEventWithOutbox(ctx, event, message); err != nil {
+		return models.IngestionResponse{}, err
+	}
+	h.relay.Kick()
+	h.logger.Info("event ingested", "event_id", event.EventID, "user_id", userID, "source_type", source)
+	return models.IngestionResponse{EventID: event.EventID, Status: "accepted", Message: "Credential ingested successfully", CreatedAt: now}, nil
+}
+
+// HandleGetEvent returns one of the caller's events.
 // GET /api/v1/events/:id
 func (h *IngestHandler) HandleGetEvent(c *gin.Context) {
-	eventID := c.Param("id")
-	if eventID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "invalid_request",
-			"message": "Event ID is required",
-		})
+	if _, err := uuid.Parse(c.Param("id")); err != nil {
+		errorJSON(c, http.StatusNotFound, "not_found", "Event not found")
 		return
 	}
-
-	event, err := h.repo.GetEventByID(c.Request.Context(), eventID)
+	event, err := h.store.GetEventByID(c.Request.Context(), c.GetString("user_id"), c.Param("id"))
+	if errors.Is(err, repository.ErrNotFound) {
+		errorJSON(c, http.StatusNotFound, "not_found", "Event not found")
+		return
+	}
 	if err != nil {
-		h.logger.Error("Failed to get event", "error", err, "event_id", eventID)
-		c.JSON(http.StatusNotFound, gin.H{
-			"error":   "not_found",
-			"message": "Event not found",
-		})
+		h.logger.Error("get event failed", "error", err)
+		errorJSON(c, http.StatusInternalServerError, "internal_error", "Failed to load event")
 		return
 	}
-
 	c.JSON(http.StatusOK, event)
 }
 
-// HandleGetUserEvents retrieves events for the current user.
+// HandleGetUserEvents lists the caller's recent events.
 // GET /api/v1/events
 func (h *IngestHandler) HandleGetUserEvents(c *gin.Context) {
-	userID := c.GetString("user_id")
-	if userID == "" {
-		userID = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11" // Default test user
-	}
-
-	events, err := h.repo.GetEventsByUser(c.Request.Context(), userID, 100)
+	events, err := h.store.GetEventsByUser(c.Request.Context(), c.GetString("user_id"), 100)
 	if err != nil {
-		h.logger.Error("Failed to get events", "error", err, "user_id", userID)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "internal_error",
-			"message": "Failed to retrieve events",
-		})
+		h.logger.Error("list events failed", "error", err)
+		errorJSON(c, http.StatusInternalServerError, "internal_error", "Failed to retrieve events")
 		return
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"events": events,
-		"count":  len(events),
-	})
+	c.JSON(http.StatusOK, gin.H{"events": events, "count": len(events)})
 }
 
-// calculateChecksum calculates SHA-256 checksum of data.
-func calculateChecksum(data []byte) string {
+// allow applies a rate limit, failing open if Redis is unavailable.
+func (h *IngestHandler) allow(c *gin.Context, key string, limit int) bool {
+	return allow(c, h.limiter, h.logger, key, limit)
+}
+
+func allow(c *gin.Context, limiter Limiter, logger *slog.Logger, key string, limit int) bool {
+	if limiter == nil {
+		return true
+	}
+	ok, err := limiter.Allow(c.Request.Context(), key, limit, time.Minute)
+	if err != nil {
+		logger.Warn("rate limiter unavailable, allowing request", "error", err)
+		return true
+	}
+	if !ok {
+		c.Header("Retry-After", "60")
+		errorJSON(c, http.StatusTooManyRequests, "rate_limited", "Too many requests, try again in a minute")
+		return false
+	}
+	return true
+}
+
+func validateVC(payload map[string]any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	var vc shared.VerifiableCredential
+	if err := json.Unmarshal(raw, &vc); err != nil {
+		return errors.New("payload is not a Verifiable Credential: " + err.Error())
+	}
+	if !vc.IsValid() {
+		return errors.New("credential needs @context, type, issuer, issuanceDate and credentialSubject")
+	}
+	return nil
+}
+
+func checksum(data []byte) string {
 	hash := sha256.Sum256(data)
 	return hex.EncodeToString(hash[:])
+}
+
+// BodyLimit caps request bodies so one upload can't exhaust a 512 MB instance.
+func BodyLimit(maxBytes int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+		c.Next()
+	}
 }

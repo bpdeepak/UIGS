@@ -1,60 +1,114 @@
-// Package config provides configuration management for the ingestion service.
+// Package config loads and validates ingestion service settings.
 package config
 
 import (
-	"os"
-	"strconv"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/uigs/pkg/envx"
 )
 
-// Config holds all configuration for the ingestion service.
+// DemoUserID is the seeded demo account (migration 000004).
+const DemoUserID = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+
+// Config holds all ingestion settings.
 type Config struct {
-	// Server settings
-	Port int
+	AppEnv string
+	Port   int
 
-	// Database settings
 	PostgresURL string
-
-	// Message queue settings
 	RabbitMQURL string
+	RedisURL    string // optional: without it, rate limits and idempotency keys are off
 
-	// Security settings
-	JWTSecret string
+	JWTSecret    string
+	AccessTTL    time.Duration
+	RefreshTTL   time.Duration
+	CookieSecure bool
+	// AllowAnonymous treats requests without a token as the demo user. Local
+	// development only, until the dashboard has a login page.
+	AllowAnonymous bool
+	DemoEnabled    bool
 
-	// OIDC settings (for future use)
+	FrontendURL    string
+	AllowedOrigins []string
+
 	GoogleClientID     string
 	GoogleClientSecret string
-	GitHubClientID     string
-	GitHubClientSecret string
+	GoogleRedirectURL  string
+
+	IngestPerMinute int
 }
 
-// Load reads configuration from environment variables.
-func Load() *Config {
-	return &Config{
-		Port:               getEnvAsInt("PORT", 8081),
-		PostgresURL:        getEnv("POSTGRES_URL", "postgres://uigs_user:uigs_password_2024@localhost:5432/uigs_audit?sslmode=disable"),
-		RabbitMQURL:        getEnv("RABBITMQ_URL", "amqp://uigs_rabbit:rabbit_password_2024@localhost:5672/"),
-		JWTSecret:          getEnv("JWT_SECRET", "default_jwt_secret_change_me"),
-		GoogleClientID:     getEnv("GOOGLE_CLIENT_ID", ""),
-		GoogleClientSecret: getEnv("GOOGLE_CLIENT_SECRET", ""),
-		GitHubClientID:     getEnv("GITHUB_CLIENT_ID", ""),
-		GitHubClientSecret: getEnv("GITHUB_CLIENT_SECRET", ""),
+// Load reads the environment and rejects unsafe production settings.
+func Load() (Config, error) {
+	appEnv := envx.String("APP_ENV", "development")
+	prod := appEnv == envx.Production
+
+	port, err1 := envx.Int("PORT", 8081)
+	perMinute, err2 := envx.Int("INGEST_RATE_PER_MINUTE", 30)
+	cookieSecure, err3 := envx.Bool("COOKIE_SECURE", prod)
+	anonymous, err4 := envx.Bool("ALLOW_ANONYMOUS_DEV", false)
+	demo, err5 := envx.Bool("DEMO_ENABLED", true)
+	if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
+		return Config{}, err
 	}
-}
 
-// getEnv retrieves an environment variable or returns a default value.
-func getEnv(key, defaultValue string) string {
-	if value, exists := os.LookupEnv(key); exists {
-		return value
+	frontend := envx.String("FRONTEND_URL", "http://localhost:3000")
+	cfg := Config{
+		AppEnv:             appEnv,
+		Port:               port,
+		PostgresURL:        envx.String("POSTGRES_URL", "postgres://uigs_user:uigs_password_2024@localhost:5432/uigs_audit?sslmode=disable"),
+		RabbitMQURL:        envx.String("RABBITMQ_URL", "amqp://uigs_rabbit:rabbit_password_2024@localhost:5672/"),
+		RedisURL:           envx.String("REDIS_URL", ""),
+		JWTSecret:          envx.String("JWT_SECRET", "dev_only_jwt_secret_change_me_0123456789"),
+		AccessTTL:          15 * time.Minute,
+		RefreshTTL:         30 * 24 * time.Hour,
+		CookieSecure:       cookieSecure,
+		AllowAnonymous:     anonymous,
+		DemoEnabled:        demo,
+		FrontendURL:        frontend,
+		AllowedOrigins:     splitList(envx.String("CORS_ALLOWED_ORIGINS", frontend)),
+		GoogleClientID:     envx.String("GOOGLE_CLIENT_ID", ""),
+		GoogleClientSecret: envx.String("GOOGLE_CLIENT_SECRET", ""),
+		GoogleRedirectURL:  envx.String("GOOGLE_REDIRECT_URL", "http://localhost:8081/auth/oidc/google/callback"),
+		IngestPerMinute:    perMinute,
 	}
-	return defaultValue
+	return cfg, cfg.validate()
 }
 
-// getEnvAsInt retrieves an environment variable as an integer.
-func getEnvAsInt(key string, defaultValue int) int {
-	if value, exists := os.LookupEnv(key); exists {
-		if intValue, err := strconv.Atoi(value); err == nil {
-			return intValue
+func (c Config) validate() error {
+	if c.AppEnv != envx.Production {
+		return nil
+	}
+	urls := map[string]string{"POSTGRES_URL": c.PostgresURL, "RABBITMQ_URL": c.RabbitMQURL, "FRONTEND_URL": c.FrontendURL}
+	if c.RedisURL != "" {
+		urls["REDIS_URL"] = c.RedisURL
+	}
+	var errs []error
+	if err := envx.ValidateProduction(c.AppEnv, map[string]string{"JWT_SECRET": c.JWTSecret}, urls); err != nil {
+		errs = append(errs, err)
+	}
+	if c.AllowAnonymous {
+		errs = append(errs, errors.New("ALLOW_ANONYMOUS_DEV must be false in production"))
+	}
+	if !c.CookieSecure {
+		errs = append(errs, errors.New("COOKIE_SECURE must be true in production"))
+	}
+	for _, o := range c.AllowedOrigins {
+		if o == "*" {
+			errs = append(errs, errors.New("CORS_ALLOWED_ORIGINS must list origins, not *"))
 		}
 	}
-	return defaultValue
+	return errors.Join(errs...)
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
