@@ -190,12 +190,28 @@ make dev
 
 # Run a Go service locally (same pattern for services/graph-engine)
 cd services/ingestion
-ALLOW_ANONYMOUS_DEV=true REDIS_URL=redis://localhost:6379/0 go run ./cmd/server
+APP_ENV=development ALLOW_ANONYMOUS_DEV=true REDIS_URL=redis://localhost:6379/0 go run ./cmd/server
 ```
 
 Ingestion applies its own database migrations on startup. Redis is optional:
 without it, rate limits, idempotency keys, the graph cache and credential
 expiry are switched off with a warning.
+
+**`APP_ENV` fails closed.** Only `development` or `test` get the local defaults.
+Unset or any other value means production, which refuses to start with the
+built-in secrets, localhost URLs, non-TLS connections, `ALLOW_ANONYMOUS_DEV` or
+`MANUAL_PROCESSING`. Docker Compose sets `APP_ENV=development` and binds every
+port to `127.0.0.1`.
+
+| Setting | Service | Purpose |
+|---------|---------|---------|
+| `MANUAL_PROCESSING` | graph engine | Enables `processPendingEvents` and `/process` (dev only, max 100 per call) |
+| `TRUSTED_PROXIES` | ingestion | Comma-separated proxy IPs/CIDRs whose `X-Forwarded-For` is believed; empty by default |
+| `CLIENT_IP_HEADER` | ingestion | Header the host overwrites with the real client IP (set only if the platform guarantees it) |
+
+Credentials carry `source_type` and `issuer_verified` (true only for Google
+sign-in events). Uploaded VCs may not use a sign-in provider's issuer or the
+`OIDCCredential` type.
 
 ### Available Commands
 
