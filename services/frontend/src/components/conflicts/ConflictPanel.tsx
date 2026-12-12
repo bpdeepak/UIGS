@@ -6,9 +6,10 @@ import type { Conflict } from '@/types/graph';
 interface ConflictPanelProps {
   conflicts: Conflict[];
   onResolve?: (conflictId: string, preferredClaimId: string) => void;
+  disabled?: boolean;
 }
 
-export function ConflictPanel({ conflicts, onResolve }: ConflictPanelProps) {
+export function ConflictPanel({ conflicts, onResolve, disabled }: ConflictPanelProps) {
   if (conflicts.length === 0) {
     return (
       <div className="bg-white rounded-lg shadow p-6 text-center">
@@ -48,11 +49,13 @@ export function ConflictPanel({ conflicts, onResolve }: ConflictPanelProps) {
             <ConflictOption
               value={conflict.claimAValue}
               claimId={conflict.claimAId}
+              disabled={disabled}
               onSelect={() => onResolve?.(conflict.conflictId, conflict.claimAId)}
             />
             <ConflictOption
               value={conflict.claimBValue}
               claimId={conflict.claimBId}
+              disabled={disabled}
               onSelect={() => onResolve?.(conflict.conflictId, conflict.claimBId)}
             />
           </div>
@@ -66,13 +69,15 @@ interface ConflictOptionProps {
   value: string;
   claimId: string;
   onSelect?: () => void;
+  disabled?: boolean;
 }
 
-function ConflictOption({ value, claimId, onSelect }: ConflictOptionProps) {
+function ConflictOption({ value, claimId, onSelect, disabled }: ConflictOptionProps) {
   return (
     <button
       onClick={onSelect}
-      className="p-3 rounded-lg border-2 border-gray-200 hover:border-blue-500 hover:bg-blue-50 transition-colors text-left group"
+      disabled={disabled}
+      className="disabled:opacity-50 p-3 rounded-lg border-2 border-gray-200 hover:border-blue-500 hover:bg-blue-50 transition-colors text-left group"
     >
       <p className="font-medium text-gray-900 group-hover:text-blue-700">
         {value}

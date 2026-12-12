@@ -1,56 +1,54 @@
 'use client';
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { graphqlClient, GET_IDENTITY_GRAPH, GET_CONFLICTS, PROCESS_EVENTS } from '@/lib/graphql-client';
-import type { IdentityGraph, Conflict, ProcessingResult } from '@/types/graph';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { gqlRequest, GET_IDENTITY_GRAPH, GET_CONFLICTS, RESOLVE_CONFLICT } from '@/lib/graphql-client';
+import { ApiError } from '@/lib/http';
+import type { IdentityGraph, Conflict } from '@/types/graph';
 
-interface GraphQueryResponse {
-  identityGraph: IdentityGraph;
+interface ResolveArgs {
+  conflictId: string;
+  preferredClaimId: string;
 }
 
-interface ConflictsQueryResponse {
-  conflicts: Conflict[];
-}
-
-interface ProcessEventsResponse {
-  processPendingEvents: ProcessingResult;
-}
-
-export function useGraph(userId?: string) {
+export function useGraph() {
   const queryClient = useQueryClient();
 
-  const graphQuery = useQuery<GraphQueryResponse>({
-    queryKey: ['identity-graph', userId],
-    queryFn: () => graphqlClient.request(GET_IDENTITY_GRAPH, { userId }),
-    refetchInterval: 30000, // Refresh every 30 seconds
+  const graphQuery = useQuery({
+    queryKey: ['identity-graph'],
+    queryFn: () => gqlRequest<{ identityGraph: IdentityGraph }>(GET_IDENTITY_GRAPH),
+    refetchInterval: 30000,
   });
 
-  const conflictsQuery = useQuery<ConflictsQueryResponse>({
-    queryKey: ['conflicts', userId],
-    queryFn: () => graphqlClient.request(GET_CONFLICTS, { userId }),
+  const conflictsQuery = useQuery({
+    queryKey: ['conflicts'],
+    queryFn: () => gqlRequest<{ conflicts: Conflict[] }>(GET_CONFLICTS),
   });
 
-  const processEventsMutation = useMutation<ProcessEventsResponse, Error, number>({
-    mutationFn: (maxMessages: number) =>
-      graphqlClient.request(PROCESS_EVENTS, { maxMessages }),
-    onSuccess: () => {
-      // Invalidate and refetch graph data
-      queryClient.invalidateQueries({ queryKey: ['identity-graph'] });
-      queryClient.invalidateQueries({ queryKey: ['conflicts'] });
-    },
+  const refetch = () => {
+    queryClient.invalidateQueries({ queryKey: ['identity-graph'] });
+    queryClient.invalidateQueries({ queryKey: ['conflicts'] });
+  };
+
+  const resolveMutation = useMutation({
+    mutationFn: (args: ResolveArgs) =>
+      gqlRequest<{ resolveConflict: boolean }>(RESOLVE_CONFLICT, { ...args }).catch((err) => {
+        // Someone (another tab, another click) got there first: the refetch shows their choice.
+        if (err instanceof ApiError && err.code === 'ALREADY_RESOLVED') return { resolveConflict: false };
+        throw err;
+      }),
+    onSettled: refetch,
   });
 
   return {
     graph: graphQuery.data?.identityGraph,
     conflicts: conflictsQuery.data?.conflicts ?? [],
     isLoading: graphQuery.isLoading,
+    isFetching: graphQuery.isFetching || conflictsQuery.isFetching,
     isError: graphQuery.isError,
     error: graphQuery.error,
-    refetch: () => {
-      graphQuery.refetch();
-      conflictsQuery.refetch();
-    },
-    processEvents: processEventsMutation.mutate,
-    isProcessing: processEventsMutation.isPending,
+    refetch,
+    resolveConflict: resolveMutation.mutate,
+    isResolving: resolveMutation.isPending,
+    resolveError: resolveMutation.error,
   };
 }

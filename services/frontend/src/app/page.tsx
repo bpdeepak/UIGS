@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { Network, Shield, Zap, ArrowRight } from 'lucide-react';
+import { Network, Shield, Zap } from 'lucide-react';
+import { TryDemoButton } from '@/components/session/TryDemoButton';
 
 export default function HomePage() {
   return (
@@ -16,13 +17,16 @@ export default function HomePage() {
             Visualize, verify, and control your personal data across platforms.
           </p>
           
-          <Link
-            href="/dashboard"
-            className="inline-flex items-center gap-2 px-8 py-4 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-xl transition-colors text-lg"
-          >
-            Go to Dashboard
-            <ArrowRight size={20} />
-          </Link>
+          <TryDemoButton />
+          <p className="mt-4 text-sm text-gray-400">
+            Already signed in?{' '}
+            <Link href="/dashboard" className="text-blue-300 hover:underline">
+              Go to your dashboard
+            </Link>
+          </p>
+          <p className="mt-6 text-xs text-gray-500 max-w-xl mx-auto">
+            The demo account is shared and reset every night. Upload sample credentials only.
+          </p>
         </div>
 
         {/* Features */}

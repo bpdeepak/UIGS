@@ -1,8 +1,7 @@
 /**
- * API Client for Ingestion Service
+ * Ingestion service: sessions and credential upload.
  */
-
-const INGESTION_URL = process.env.NEXT_PUBLIC_INGESTION_URL || 'http://localhost:8081';
+import { getJSON, postJSON } from './http';
 
 export interface IngestRequest {
   source_type: 'VC' | 'OIDC' | 'MANUAL';
@@ -12,28 +11,31 @@ export interface IngestRequest {
 export interface IngestResponse {
   event_id: string;
   status: string;
-  message: string;
-  created_at: string;
 }
 
-export async function ingestCredential(data: IngestRequest): Promise<IngestResponse> {
-  const response = await fetch(`${INGESTION_URL}/api/v1/ingest`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(data),
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Unknown error' }));
-    throw new Error(error.message || `HTTP ${response.status}`);
-  }
-
-  return response.json();
+export interface Me {
+  user_id: string;
+  email?: string;
+  display_name?: string;
 }
 
-export async function checkHealth(): Promise<{ status: string }> {
-  const response = await fetch(`${INGESTION_URL}/health`);
-  return response.json();
+export function ingestCredential(data: IngestRequest): Promise<IngestResponse> {
+  return postJSON<IngestResponse>('/api/v1/ingest', data);
+}
+
+export function signInDemo(): Promise<unknown> {
+  return postJSON('/api/v1/auth/demo');
+}
+
+export function signOut(): Promise<unknown> {
+  return postJSON('/api/v1/auth/logout').catch(() => undefined);
+}
+
+export function fetchMe(): Promise<Me> {
+  return getJSON<Me>('/api/v1/auth/me');
+}
+
+/** Starts the sleeping graph engine early so it is awake by the time the dashboard asks for data. */
+export function wakeGraphEngine(): void {
+  fetch('/api/graph/health').catch(() => undefined);
 }

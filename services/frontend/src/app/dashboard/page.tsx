@@ -11,21 +11,16 @@ import { Upload, Network, AlertTriangle, FileJson } from 'lucide-react';
 import Link from 'next/link';
 
 export default function DashboardPage() {
-  const { graph, conflicts, isLoading, refetch, processEvents, isProcessing } = useGraph();
+  const { graph, conflicts, isLoading, isFetching, refetch } = useGraph();
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [showUpload, setShowUpload] = useState(false);
-
-  const handleRefresh = async () => {
-    processEvents(100);
-    refetch();
-  };
 
   return (
     <div className="h-screen flex flex-col">
       <Header
         title="Dashboard"
-        onRefresh={handleRefresh}
-        isRefreshing={isProcessing}
+        onRefresh={refetch}
+        isRefreshing={isFetching}
       />
 
       <div className="flex-1 p-6">
@@ -86,7 +81,7 @@ export default function DashboardPage() {
       <UploadModal
         isOpen={showUpload}
         onClose={() => setShowUpload(false)}
-        onSuccess={handleRefresh}
+        onSuccess={refetch}
       />
     </div>
   );
