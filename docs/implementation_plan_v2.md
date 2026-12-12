@@ -126,6 +126,7 @@ Existing endpoints stay. Additions:
 | `/auth/oidc/callback` | GET | Verify ID token, map claims to an `OIDC` ingestion event |
 | `/api/v1/ingest` | POST | Now requires JWT; `user_id` comes from the token, never the body |
 | `/api/v1/events/{id}`, `/api/v1/users/me/events` | GET | Audit log, scoped to the caller |
+| `/internal/v1/decisions` | POST | Graph-engine only (HMAC-signed): records a conflict resolution as a `DECISION` audit event |
 | `/metrics` | GET | Prometheus |
 
 Key design points:
@@ -275,7 +276,7 @@ holds no database credentials; the graph context it needs is sent with each requ
 |---|---|---|---|
 | 1 | Foundation | ✅ Done | Go ingestion, Postgres, RabbitMQ, Compose |
 | 2 | Unification | ✅ Done (Python) | Graph model, decomposition, conflicts, GraphQL |
-| **2b** | **Go port + hardening** | In progress | `go.work`, `pkg/`, graph-engine in Go, JWT/OIDC, outbox, migrations, Redis |
+| **2b** | **Go port + hardening** | ✅ Done | `go.work`, `pkg/`, graph-engine in Go, JWT/OIDC, outbox, migrations, Redis |
 | **2c** | **Deploy the walking skeleton** | Next | Vercel + Render + managed data, CI/CD, demo account (§8) |
 | 3 | Experience | Partial | RTK Query migration, login, SSE live updates, conflict CAS UI, cold-start UX |
 | 4 | Intelligence | Planned | XGBoost + SHAP link scorer, LangGraph assistant on Groq, evals |
@@ -288,15 +289,27 @@ production as it lands.
 
 ### Phase 2b — Go port and hardening (≈ 2 weeks)
 
-Progress (branch `feat/phase-2b-go-port`): T2b.1–T2b.9 and T2b.11–T2b.13 are implemented
-and unit/contract-tested (`go test ./...` passes in all three modules). Still open: the
-end-to-end check against Docker Compose (T2b.10, plus the "event survives a RabbitMQ
-restart" and "concurrent resolve" checks, which need live brokers). The Python sources
-stay in `services/graph-engine` until that check passes. Decisions made along the way:
+Progress: T2b.1–T2b.13 are done (PR #1, then branch `chore/phase-2b-closeout`). The Go
+engine has been checked end to end against Docker Compose by `make test-e2e`:
+idempotent ingest, an already-expired credential is expired on arrival and raises no
+conflicts, per-user isolation, exactly one winner out of 8 concurrent resolves, an event
+ingested while RabbitMQ is stopped is delivered after it restarts, and a wiped user graph
+is rebuilt by `replay` with identical node ids and its conflict resolutions intact. The
+Python engine is deleted.
+Open: Google sign-in has no mock-provider integration test yet (T2b.9).
+Decisions made along the way:
 `userId` GraphQL arguments are kept for old clients but must equal the caller;
 `ALLOW_ANONYMOUS_DEV` stands in for a login page locally and blocks a production boot;
 the graph cache is versioned per user so a slow reader cannot restore a stale graph;
-the expiry queue is rebuilt from Neo4j at startup because free Redis tiers may lose data.
+the expiry queue is rebuilt from Neo4j at startup because free Redis tiers may lose data;
+expiry is also decided from the date when an event is applied, so replay does not depend
+on the scheduler's timing; ingestion starts without RabbitMQ (the outbox holds events).
+Conflict resolutions are `DECISION` events in the Postgres audit log: graph-engine checks
+the conflict in Neo4j, records the decision through ingestion's HMAC-signed
+`/internal/v1/decisions` (the `(user_id, conflict_id)` primary key picks the one winner of
+concurrent clicks), then applies it; the queued event re-applies it idempotently on replay.
+Node, edge and conflict ids are UUIDv5 values derived from event ids for the same reason.
+This pulled the HMAC part of T4.1 forward into `pkg/auth`.
 
 | ID | Task | Done when |
 |---|---|---|
@@ -448,7 +461,8 @@ pricing page before relying on a number.
 ### 8.4 Secrets and environments
 
 - Secrets live only in Render env groups and Vercel project env vars; `.env.example`
-  documents the names. `JWT_SECRET`, `INTERNAL_HMAC_SECRET`, `GROQ_API_KEY`,
+  documents the names. `JWT_SECRET`, `INTERNAL_HMAC_SECRET` (shared by ingestion and
+  graph-engine), `INGESTION_INTERNAL_URL` (graph-engine), `GROQ_API_KEY`,
   `GEMINI_API_KEY`, the database URLs, and the Google OAuth client.
 - Environments: **local** (Compose), **production** (main branch), and **Vercel
   previews** per PR pointing at production APIs with the demo account. A separate
