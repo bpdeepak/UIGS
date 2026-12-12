@@ -278,7 +278,7 @@ holds no database credentials; the graph context it needs is sent with each requ
 | 2 | Unification | ✅ Done (Python) | Graph model, decomposition, conflicts, GraphQL |
 | **2b** | **Go port + hardening** | ✅ Done | `go.work`, `pkg/`, graph-engine in Go, JWT/OIDC, outbox, migrations, Redis |
 | **2c** | **Deploy the walking skeleton** | In progress (code done, deploy next) | Vercel + Render + managed data, CI/CD, demo account (§8) |
-| 3 | Experience | Partial | Login, SSE live updates, conflict CAS UI, cold-start UX |
+| 3 | Experience | ✅ Done | Login, SSE live updates, conflict CAS UI, masking, activity page, frontend tests |
 | 4 | Intelligence | Planned | XGBoost + SHAP link scorer, LangGraph assistant on Groq, evals |
 | 5 | Product readiness | Planned | Privacy/legal pages, data export/delete, monitoring, quotas, load test (§9) |
 
