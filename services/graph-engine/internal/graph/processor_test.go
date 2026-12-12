@@ -16,6 +16,20 @@ type fakeApplier struct {
 	decideErr  error
 	gotUser    string
 	gotDecided models.Decision
+	replaceErr error
+	replaced   []Decomposition
+}
+
+func (f *fakeApplier) ReplaceUserGraph(_ context.Context, userID string, ds []Decomposition) ([]ApplyResult, error) {
+	if f.replaceErr != nil {
+		return nil, f.replaceErr
+	}
+	f.gotUser, f.replaced = userID, ds
+	out := make([]ApplyResult, len(ds))
+	for i, d := range ds {
+		out[i] = ApplyResult{CredentialID: "cred-" + d.Credential.EventID}
+	}
+	return out, nil
 }
 
 func (f *fakeApplier) Apply(context.Context, Decomposition) (ApplyResult, error) {
@@ -81,7 +95,6 @@ func validDecision() map[string]any {
 }
 
 func TestProcessor_Decisions(t *testing.T) {
-	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	storeDown := errors.New("neo4j down")
 	tests := []struct {
 		name        string
@@ -116,3 +129,84 @@ func TestProcessor_Decisions(t *testing.T) {
 		})
 	}
 }
+
+func resetMessage(creds ...any) models.QueueMessage {
+	return models.QueueMessage{EventID: "r1", UserID: "u1", SourceType: models.SourceTypeReset,
+		Payload: map[string]any{"credentials": creds}}
+}
+
+func resetCredential(eventID, expiration string) map[string]any {
+	return map[string]any{"event_id": eventID, "payload": vcMessage(expiration).Payload}
+}
+
+func TestProcessor_Reset(t *testing.T) {
+	t.Run("replaces the graph with every credential, keeping their event ids", func(t *testing.T) {
+		store := &fakeApplier{}
+		changed := 0
+		var scheduled []string
+		p := NewProcessor(store, Hooks{
+			GraphChanged: func(context.Context, string) { changed++ },
+			CredentialStored: func(_ context.Context, _, credID, _ string) {
+				scheduled = append(scheduled, credID)
+			},
+		}, quiet)
+
+		msg := resetMessage(resetCredential("e1", ""), resetCredential("e2", "2999-01-01T00:00:00Z"))
+		if err := p.Handle(context.Background(), msg); err != nil {
+			t.Fatal(err)
+		}
+		if store.gotUser != "u1" || len(store.replaced) != 2 ||
+			store.replaced[0].Credential.EventID != "e1" || store.replaced[1].Credential.EventID != "e2" {
+			t.Fatalf("store got user %q, %d credentials", store.gotUser, len(store.replaced))
+		}
+		if changed != 1 {
+			t.Errorf("graph changed hook ran %d times, want 1", changed)
+		}
+		if len(scheduled) != 1 || scheduled[0] != "cred-e2" {
+			t.Errorf("expiry scheduled for %v, want only cred-e2", scheduled)
+		}
+	})
+
+	t.Run("an empty reset clears the graph", func(t *testing.T) {
+		store := &fakeApplier{}
+		if err := NewProcessor(store, Hooks{}, quiet).Handle(context.Background(), resetMessage()); err != nil {
+			t.Fatal(err)
+		}
+		if store.gotUser != "u1" || len(store.replaced) != 0 {
+			t.Errorf("store got user %q, %d credentials", store.gotUser, len(store.replaced))
+		}
+	})
+
+	invalid := []struct {
+		name string
+		msg  models.QueueMessage
+	}{
+		{"credential without event id", resetMessage(map[string]any{"payload": vcMessage("").Payload})},
+		{"credential that is not a VC", resetMessage(map[string]any{"event_id": "e1", "payload": map[string]any{"x": 1}})},
+		{"payload that is not a reset", models.QueueMessage{EventID: "r1", UserID: "u1", SourceType: models.SourceTypeReset,
+			Payload: map[string]any{"credentials": "nope"}}},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name+" is permanent", func(t *testing.T) {
+			store := &fakeApplier{}
+			err := NewProcessor(store, Hooks{}, quiet).Handle(context.Background(), tc.msg)
+			if !errors.Is(err, ErrInvalidEvent) {
+				t.Fatalf("Handle error = %v, want ErrInvalidEvent", err)
+			}
+			if store.gotUser != "" {
+				t.Error("store was called for an invalid reset")
+			}
+		})
+	}
+
+	t.Run("store failure is retried", func(t *testing.T) {
+		storeDown := errors.New("neo4j down")
+		err := NewProcessor(&fakeApplier{replaceErr: storeDown}, Hooks{}, quiet).
+			Handle(context.Background(), resetMessage(resetCredential("e1", "")))
+		if !errors.Is(err, storeDown) {
+			t.Fatalf("Handle error = %v, want %v", err, storeDown)
+		}
+	})
+}
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))

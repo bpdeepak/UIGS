@@ -3,6 +3,7 @@ package redisx
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"time"
@@ -24,23 +25,50 @@ func Connect(ctx context.Context, url string) (*redis.Client, error) {
 	return client, nil
 }
 
-// RateLimiter is a fixed-window counter: cheap (2 commands per check), which
-// matters on a free tier billed per command.
-type RateLimiter struct{ rdb redis.Cmdable }
+// RateLimiter is a sliding-window log: a hit counts for exactly one window after it
+// happens, so there is no boundary where the count resets early. One Lua call per
+// check keeps it to one command on a free tier billed per command.
+type RateLimiter struct {
+	rdb redis.Cmdable
+	now func() time.Time
+}
 
 // NewRateLimiter wraps a client.
-func NewRateLimiter(rdb redis.Cmdable) *RateLimiter { return &RateLimiter{rdb: rdb} }
+func NewRateLimiter(rdb redis.Cmdable) *RateLimiter { return &RateLimiter{rdb: rdb, now: time.Now} }
 
-// Allow counts one hit for key and reports whether it is within limit per window.
+// slidingWindow drops hits older than the window and records this one only if it is
+// allowed, so a flood can't grow the set past limit. Returns 1 if allowed, else 0.
+var slidingWindow = redis.NewScript(`
+local now, window, limit = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
+if redis.call('ZCARD', KEYS[1]) >= limit then
+  return 0
+end
+redis.call('ZADD', KEYS[1], now, ARGV[4])
+redis.call('PEXPIRE', KEYS[1], window)
+return 1`)
+
+// Allow reports whether one more hit for key fits within limit per window, and records it if so.
 func (l *RateLimiter) Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
-	bucket := fmt.Sprintf("rl:%s:%d", key, time.Now().UnixNano()/int64(window))
-	pipe := l.rdb.TxPipeline()
-	incr := pipe.Incr(ctx, bucket)
-	pipe.Expire(ctx, bucket, window)
-	if _, err := pipe.Exec(ctx); err != nil {
+	now := l.now().UnixMilli()
+	member, err := hitID(now)
+	if err != nil {
+		return false, err
+	}
+	allowed, err := slidingWindow.Run(ctx, l.rdb, []string{"rl:" + key}, now, window.Milliseconds(), limit, member).Int64()
+	if err != nil {
 		return false, fmt.Errorf("rate limit %s: %w", key, err)
 	}
-	return incr.Val() <= int64(limit), nil
+	return allowed == 1, nil
+}
+
+// hitID makes each hit a distinct set member, even two in the same millisecond.
+func hitID(nowMillis int64) (string, error) {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("rate limit id: %w", err)
+	}
+	return fmt.Sprintf("%d-%x", nowMillis, b), nil
 }
 
 // Idempotency remembers which request key produced which result.

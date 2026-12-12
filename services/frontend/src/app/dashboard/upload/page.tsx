@@ -7,13 +7,12 @@ import { useGraph } from '@/hooks/useGraph';
 import { Upload, FileJson, CheckCircle } from 'lucide-react';
 
 export default function UploadPage() {
-  const { refetch, processEvents } = useGraph();
+  const { refetch } = useGraph();
   const [showModal, setShowModal] = useState(false);
   const [recentUploads, setRecentUploads] = useState<string[]>([]);
 
   const handleSuccess = () => {
     setRecentUploads((prev) => [...prev, new Date().toISOString()]);
-    processEvents(10);
     refetch();
   };
 

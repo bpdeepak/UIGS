@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Network, Upload, AlertTriangle, Home, Settings } from 'lucide-react';
+import { Network, Upload, AlertTriangle, Home, LogOut } from 'lucide-react';
+import { signOut } from '@/lib/api-client';
 import clsx from 'clsx';
 
 const navItems = [
@@ -46,13 +47,16 @@ export function Sidebar() {
       </nav>
 
       <div className="absolute bottom-4 left-4 right-4">
-        <Link
-          href="/dashboard/settings"
-          className="flex items-center gap-3 px-4 py-2 text-gray-400 hover:text-white transition-colors"
+        <button
+          onClick={async () => {
+            await signOut();
+            window.location.assign('/');
+          }}
+          className="flex w-full items-center gap-3 px-4 py-2 text-gray-400 hover:text-white transition-colors"
         >
-          <Settings size={20} />
-          <span>Settings</span>
-        </Link>
+          <LogOut size={20} />
+          <span>Sign out</span>
+        </button>
       </div>
     </aside>
   );

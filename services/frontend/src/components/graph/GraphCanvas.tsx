@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import cytoscape, { Core, NodeDefinition, EdgeDefinition } from 'cytoscape';
-import type { IdentityGraph, GraphNode, GraphEdge } from '@/types/graph';
+import type { IdentityGraph, GraphNode } from '@/types/graph';
 
 interface GraphCanvasProps {
   graph: IdentityGraph | undefined;
@@ -20,7 +20,7 @@ const nodeColors: Record<string, string> = {
 };
 
 // Shape for node types
-const nodeShapes: Record<string, string> = {
+const nodeShapes: Record<string, cytoscape.Css.NodeShape> = {
   User: 'star',
   Fragment: 'hexagon',
   Credential: 'diamond',
@@ -60,7 +60,7 @@ export function GraphCanvas({ graph, onNodeSelect, selectedNodeId }: GraphCanvas
       cyRef.current = cytoscape({
         container: containerRef.current,
         elements: { nodes, edges },
-        style: getCytoscapeStyles() as any,
+        style: getCytoscapeStyles(),
         layout: {
           name: 'cose',
           animate: true,
@@ -134,7 +134,7 @@ function getNodeLabel(node: GraphNode): string {
   }
 }
 
-function getCytoscapeStyles() {
+function getCytoscapeStyles(): cytoscape.StylesheetStyle[] {
   return [
     // Base node style
     {
@@ -155,7 +155,7 @@ function getCytoscapeStyles() {
       selector: 'node[type="User"]',
       style: {
         'background-color': nodeColors.User,
-        'shape': nodeShapes.User as any,
+        'shape': nodeShapes.User,
         'width': 50,
         'height': 50,
       },
@@ -164,14 +164,14 @@ function getCytoscapeStyles() {
       selector: 'node[type="Credential"]',
       style: {
         'background-color': nodeColors.Credential,
-        'shape': nodeShapes.Credential as any,
+        'shape': nodeShapes.Credential,
       },
     },
     {
       selector: 'node[type="Claim"]',
       style: {
         'background-color': nodeColors.Claim,
-        'shape': nodeShapes.Claim as any,
+        'shape': nodeShapes.Claim,
         'width': 30,
         'height': 30,
       },
@@ -180,7 +180,7 @@ function getCytoscapeStyles() {
       selector: 'node[type="Fragment"]',
       style: {
         'background-color': nodeColors.Fragment,
-        'shape': nodeShapes.Fragment as any,
+        'shape': nodeShapes.Fragment,
       },
     },
     // Selected node

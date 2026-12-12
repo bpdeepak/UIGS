@@ -112,7 +112,13 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("TRUSTED_PROXIES: %w", err)
 	}
 	router.TrustedPlatform = cfg.ClientIPHeader
-	router.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.CORS(cfg.AllowedOrigins))
+	router.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.NoStore(), httpx.CORS(cfg.AllowedOrigins))
+	// Blocks login CSRF: a foreign site making a visitor's browser sign in (e.g. as the demo user).
+	crossOrigin, err := httpx.CrossOrigin(cfg.AllowedOrigins)
+	if err != nil {
+		return fmt.Errorf("CORS_ALLOWED_ORIGINS: %w", err)
+	}
+	router.Use(crossOrigin)
 
 	router.GET("/health", handlers.HandleHealth)
 	router.GET("/ready", handlers.HandleReadiness(
@@ -142,6 +148,11 @@ func run(logger *slog.Logger) error {
 	// Only the graph engine records decisions: it has checked the conflict against the graph.
 	router.POST("/internal/v1/decisions", auth.RequireService(serviceKey, nil),
 		handlers.NewDecisionHandler(repo, relay, logger).Record)
+	if demoID != "" {
+		// Called by the nightly GitHub workflow, which signs with the same secret.
+		router.POST("/internal/v1/demo/reset", auth.RequireService(serviceKey, nil),
+			handlers.NewDemoResetHandler(repo, relay, demoID, logger).Reset)
+	}
 
 	oidcH, err := handlers.NewOIDCHandler(ctx, handlers.OIDCConfig{
 		ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, RedirectURL: cfg.GoogleRedirectURL,

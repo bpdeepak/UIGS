@@ -1,16 +1,25 @@
 /**
- * GraphQL Client Configuration
+ * GraphQL client for the graph engine. The caller's identity comes from the session cookie.
  */
-import { GraphQLClient } from 'graphql-request';
+import { ApiError, postJSON } from './http';
 
-const GRAPHQL_URL = process.env.NEXT_PUBLIC_GRAPHQL_URL || 'http://localhost:8082/graphql';
+interface GraphQLResponse<T> {
+  data?: T;
+  errors?: { message: string; extensions?: { code?: string } }[];
+}
 
-export const graphqlClient = new GraphQLClient(GRAPHQL_URL);
+export async function gqlRequest<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
+  const res = await postJSON<GraphQLResponse<T>>('/graphql', { query, variables });
+  if (res.errors?.length) {
+    const [first] = res.errors;
+    throw new ApiError(first.message, 200, first.extensions?.code);
+  }
+  return res.data as T;
+}
 
-// GraphQL Queries
 export const GET_IDENTITY_GRAPH = `
-  query GetIdentityGraph($userId: String) {
-    identityGraph(userId: $userId) {
+  query GetIdentityGraph {
+    identityGraph {
       nodeCount
       edgeCount
       nodes {
@@ -30,36 +39,14 @@ export const GET_IDENTITY_GRAPH = `
 `;
 
 export const GET_CONFLICTS = `
-  query GetConflicts($userId: String) {
-    conflicts(userId: $userId) {
+  query GetConflicts {
+    conflicts {
       conflictId
       attribute
       claimAId
       claimAValue
       claimBId
       claimBValue
-    }
-  }
-`;
-
-export const GET_HEALTH = `
-  query GetHealth {
-    health {
-      status
-      neo4j
-      rabbitmq
-      timestamp
-    }
-  }
-`;
-
-// GraphQL Mutations
-export const PROCESS_EVENTS = `
-  mutation ProcessPendingEvents($maxMessages: Int!) {
-    processPendingEvents(maxMessages: $maxMessages) {
-      success
-      messagesProcessed
-      errors
     }
   }
 `;

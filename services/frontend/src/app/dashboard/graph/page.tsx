@@ -8,20 +8,15 @@ import { useGraph } from '@/hooks/useGraph';
 import type { GraphNode } from '@/types/graph';
 
 export default function GraphPage() {
-  const { graph, isLoading, refetch, processEvents, isProcessing } = useGraph();
+  const { graph, isLoading, isFetching, refetch } = useGraph();
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
-
-  const handleRefresh = () => {
-    processEvents(100);
-    refetch();
-  };
 
   return (
     <div className="h-screen flex flex-col">
       <Header
         title="Identity Graph"
-        onRefresh={handleRefresh}
-        isRefreshing={isProcessing}
+        onRefresh={refetch}
+        isRefreshing={isFetching}
       />
 
       <div className="flex-1 p-6">

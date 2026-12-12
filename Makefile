@@ -2,7 +2,7 @@
 # UIGS Makefile - Unified Identity Graph System
 # ============================================================================
 
-.PHONY: help up down logs build test clean dev frontend graph-engine replay rebuild-graph login-demo
+.PHONY: help up down logs build test clean dev frontend graph-engine replay rebuild-graph login-demo prod-local-up prod-local-down smoke
 
 # Default target
 help:
@@ -31,6 +31,11 @@ help:
 	@echo "  make replay             - Re-publish every stored event to the graph engine"
 	@echo "  make rebuild-graph      - Wipe Neo4j and rebuild it from the Postgres audit log"
 	@echo "  make login-demo         - Get a demo access token (for curl / non-anonymous setups)"
+	@echo ""
+	@echo "Production:"
+	@echo "  make prod-local-up      - Run the Go services locally against the cloud services in .env.production"
+	@echo "  make prod-local-down    - Stop them"
+	@echo "  make smoke              - Smoke test a deployment (default: prod-local; set UIGS_INGEST_URL/UIGS_GRAPH_URL)"
 	@echo ""
 
 # ============================================================================
@@ -87,6 +92,19 @@ test: test-go
 # End-to-end checks against the running stack (make up first). Stops and restarts RabbitMQ.
 test-e2e:
 	cd tests/e2e && UIGS_E2E=1 go test -count=1 -v ./...
+
+# Smoke test a deployment: defaults to prod-local; override the URLs for Render.
+SMOKE_INGEST_URL ?= http://localhost:18081
+SMOKE_GRAPH_URL ?= http://localhost:18082
+smoke:
+	cd tests/e2e && UIGS_SMOKE=1 UIGS_INGEST_URL=$(SMOKE_INGEST_URL) UIGS_GRAPH_URL=$(SMOKE_GRAPH_URL) \
+		go test -count=1 -v -run TestSmoke ./...
+
+prod-local-up:
+	docker compose -f docker-compose.prod-local.yml up -d --build
+
+prod-local-down:
+	docker compose -f docker-compose.prod-local.yml down
 
 # Run Go tests
 test-go:

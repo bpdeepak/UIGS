@@ -1,0 +1,65 @@
+// Same-origin paths only: next.config rewrites them to the Go services, so session cookies stay first-party.
+
+export class UnauthorizedError extends Error {
+  constructor() {
+    super('Your session has ended. Please sign in again.');
+    this.name = 'UnauthorizedError';
+  }
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+// Concurrent 401s share one refresh: the refresh token rotates, so a second refresh would be reuse.
+let refreshing: Promise<boolean> | null = null;
+
+function refreshSession(): Promise<boolean> {
+  refreshing ??= fetch('/api/v1/auth/refresh', { method: 'POST' })
+    .then((res) => res.ok)
+    .catch(() => false)
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+/** fetch that renews an expired access token once, then gives up with UnauthorizedError. */
+export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  let res = await fetch(path, init);
+  if (res.status === 401 && (await refreshSession())) {
+    res = await fetch(path, init);
+  }
+  if (res.status === 401) {
+    throw new UnauthorizedError();
+  }
+  return res;
+}
+
+export async function postJSON<T>(path: string, body?: unknown, headers?: HeadersInit): Promise<T> {
+  const res = await apiFetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return readJSON<T>(res);
+}
+
+export async function getJSON<T>(path: string): Promise<T> {
+  return readJSON<T>(await apiFetch(path));
+}
+
+async function readJSON<T>(res: Response): Promise<T> {
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(data.message || `Request failed (HTTP ${res.status})`, res.status, data.error);
+  }
+  return data as T;
+}

@@ -32,7 +32,7 @@ func NewRouter(res *gql.Resolver, opts Options, logger *slog.Logger) *gin.Engine
 	if err := r.SetTrustedProxies(nil); err != nil {
 		logger.Error("disabling proxy trust", "error", err)
 	}
-	r.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.CORS(opts.AllowedOrigins))
+	r.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.NoStore(), httpx.CORS(opts.AllowedOrigins))
 	requireAuth := auth.Require(opts.Tokens, opts.Auth)
 
 	gqlServer := handler.New(gql.NewExecutableSchema(gql.Config{Resolvers: res}))

@@ -158,10 +158,10 @@ services:
     build:
       context: ./services/frontend
       dockerfile: Dockerfile
+      args:
+        INGESTION_ORIGIN: http://ingestion:${INGESTION_PORT:-8081}
+        GRAPH_ORIGIN: http://graph-engine:${GRAPH_ENGINE_PORT:-8082}
     container_name: uigs-frontend
-    environment:
-      - NEXT_PUBLIC_GRAPHQL_URL=http://localhost:8082/graphql
-      - NEXT_PUBLIC_INGESTION_URL=http://localhost:8081
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     depends_on:

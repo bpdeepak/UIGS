@@ -21,8 +21,8 @@ var samples = []string{
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv("UIGS_E2E") == "" {
-		fmt.Println("skipping e2e: set UIGS_E2E=1 with the Compose stack running (make test-e2e)")
+	if os.Getenv("UIGS_E2E") == "" && os.Getenv("UIGS_SMOKE") == "" {
+		fmt.Println("skipping: set UIGS_E2E=1 (make test-e2e) or UIGS_SMOKE=1 (make smoke) with a stack running")
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 
 // TestPipeline runs one user's story in order; later steps build on earlier ones.
 func TestPipeline(t *testing.T) {
+	if os.Getenv("UIGS_E2E") == "" {
+		t.Skip("needs the local Compose stack: UIGS_E2E=1")
+	}
 	for _, url := range []string{ingestURL + "/ready", graphURL + "/ready"} {
 		if status := doJSON(t, http.MethodGet, url, "", nil, nil, nil); status != http.StatusOK {
 			t.Fatalf("%s: status %d; is the stack up (make up)?", url, status)

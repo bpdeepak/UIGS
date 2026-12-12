@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # go.work is local-only; each module resolves github.com/uigs/pkg through its replace directive.
+  GOWORK: "off"
+
+jobs:
+  go:
+    name: Go (fmt, vet, race tests)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_POSTGRES_URL: postgres://ci:ci@localhost:5432/ci?sslmode=disable
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/ingestion/go.mod
+          cache-dependency-path: "**/go.sum"
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l pkg services tests)
+          if [ -n "$unformatted" ]; then echo "Run gofmt on:"; echo "$unformatted"; exit 1; fi
+      - name: vet and test
+        run: |
+          for m in pkg services/ingestion services/graph-engine tests/e2e; do
+            echo "::group::$m"
+            (cd "$m" && go vet ./... && go test -race -count=1 ./...)
+            echo "::endgroup::"
+          done
+
+  frontend:
+    name: Frontend (lint, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: services/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  e2e:
+    name: End to end (Compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tests/e2e/go.mod
+          cache: false
+      - name: start the stack
+        run: docker compose up -d --build --wait postgres neo4j rabbitmq redis ingestion graph-engine
+      - name: make test-e2e
+        run: make test-e2e
+      - name: logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 200 ingestion graph-engine
+      - name: stop the stack
+        if: always()
+        run: docker compose down -v

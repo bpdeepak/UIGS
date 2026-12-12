@@ -1,0 +1,43 @@
+# Runs the two Go services locally against the managed free-tier services in .env.production.
+# Use: make prod-local-up && make smoke && make prod-local-down
+name: uigs-prodlocal
+
+x-cloud: &cloud
+  env_file:
+    - path: .env.production
+      required: true
+  restart: "no"
+
+services:
+  ingestion:
+    <<: *cloud
+    build:
+      context: .
+      dockerfile: services/ingestion/Dockerfile
+    container_name: uigs-prodlocal-ingestion
+    environment:
+      - PORT=8081
+      # development skips the https-only URL checks, which plain-http localhost would fail.
+      - APP_ENV=development
+      - ALLOW_ANONYMOUS_DEV=false
+      - COOKIE_SECURE=false
+      - FRONTEND_URL=http://localhost:3000
+    ports:
+      - "127.0.0.1:18081:8081"
+
+  graph-engine:
+    <<: *cloud
+    build:
+      context: .
+      dockerfile: services/graph-engine/Dockerfile
+    container_name: uigs-prodlocal-graph-engine
+    environment:
+      - PORT=8082
+      - APP_ENV=development
+      - ALLOW_ANONYMOUS_DEV=false
+      - FRONTEND_URL=http://localhost:3000
+      - INGESTION_INTERNAL_URL=http://ingestion:8081
+    ports:
+      - "127.0.0.1:18082:8082"
+    depends_on:
+      - ingestion

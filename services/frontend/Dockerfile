@@ -12,6 +12,11 @@ RUN npm ci
 # Copy source code
 COPY . .
 
+# Rewrite targets are baked in at build time (see next.config.ts)
+ARG INGESTION_ORIGIN=http://localhost:8081
+ARG GRAPH_ORIGIN=http://localhost:8082
+ENV INGESTION_ORIGIN=$INGESTION_ORIGIN GRAPH_ORIGIN=$GRAPH_ORIGIN
+
 # Build the application
 RUN npm run build
 

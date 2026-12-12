@@ -24,6 +24,6 @@ USER appuser
 
 EXPOSE 8082
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD wget -q --spider http://localhost:8082/health || exit 1
+    CMD wget -q --spider http://localhost:${PORT:-8082}/health || exit 1
 
 CMD ["./graph-engine"]

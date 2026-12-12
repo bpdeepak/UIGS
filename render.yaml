@@ -1,0 +1,72 @@
+# Render Blueprint: the two Go services on the free plan. See docs/deploy.md.
+# Values marked sync: false are asked for once, when the Blueprint is first created.
+
+envVarGroups:
+  - name: uigs-shared
+    envVars:
+      - key: APP_ENV
+        value: production
+      # Generated once by Render; both services read the same value.
+      - key: JWT_SECRET
+        generateValue: true
+      - key: INTERNAL_HMAC_SECRET
+        generateValue: true
+
+services:
+  - type: web
+    name: uigs-ingestion
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./services/ingestion/Dockerfile
+    dockerContext: .
+    # /health, not /ready: a paused database must not make Render restart a healthy process.
+    healthCheckPath: /health
+    # Deploy only after CI passes on the commit.
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - services/ingestion/**
+        - pkg/**
+    envVars:
+      - fromGroup: uigs-shared
+      - key: POSTGRES_URL
+        sync: false
+      - key: RABBITMQ_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+
+  - type: web
+    name: uigs-graph-engine
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./services/graph-engine/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - services/graph-engine/**
+        - pkg/**
+    envVars:
+      - fromGroup: uigs-shared
+      - key: NEO4J_URI
+        sync: false
+      - key: NEO4J_USER
+        sync: false
+      - key: NEO4J_PASSWORD
+        sync: false
+      - key: RABBITMQ_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: INGESTION_INTERNAL_URL
+        sync: false
