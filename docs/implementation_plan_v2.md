@@ -11,7 +11,7 @@ aligned to my core skills:
 | LLM | **Groq free tier** (hosted Llama models, OpenAI-compatible API), Gemini free tier as fallback |
 | Data | PostgreSQL (audit log), Neo4j (identity graph), Redis (cache, locks, scheduler) |
 | Messaging | RabbitMQ (kept; Redpanda as a later option for event replay) |
-| Frontend | React + TypeScript (Next.js kept), **Redux Toolkit + RTK Query**, Cytoscape.js |
+| Frontend | React + TypeScript (Next.js kept), TanStack Query, Cytoscape.js |
 | Hosting | **Vercel** (frontend), **Render** (Go + Python services), managed free tiers for data (see §8) |
 | Ops | Docker Compose (local), GitHub Actions, Sentry, Grafana Cloud; Kubernetes manifests kept as a portfolio extra |
 
@@ -31,7 +31,7 @@ deployment plan and Section 9 the product checklist.
 |---|---|---|
 | `services/ingestion` (Go/Gin, pgx, RabbitMQ) | Done: `POST /api/v1/ingest`, events in Postgres, publish to RabbitMQ, health checks | **Keep**, harden (auth, idempotency, outbox, tests) |
 | `services/graph-engine` (Python/FastAPI/Strawberry/aio-pika) | Done: VC decomposition, Neo4j writes, conflict detection, GraphQL | **Port to Go** (same graph model and GraphQL contract) |
-| `services/frontend` (Next.js, React Query, Cytoscape) | Partial: dashboard, graph, upload, conflicts pages | **Keep Next.js**, swap React Query for Redux Toolkit/RTK Query, add login + SSE |
+| `services/frontend` (Next.js, React Query, Cytoscape) | Partial: dashboard, graph, upload, conflicts pages | **Keep Next.js** and TanStack Query, add login + SSE |
 | Link prediction, privacy features | Not started | New `services/intelligence` (Python) behind an HMAC-signed HTTP API |
 | Auth (OIDC, JWT) | `users` table exists, `JWT_SECRET` env set, no middleware | Implement in Go |
 | Tests | 1 Python test file, no Go tests | Table-driven Go tests + integration tests via Compose |
@@ -47,7 +47,7 @@ the two core services share models, middleware and auth code in one Go module.
 ```
               ┌──────────────┐  REST + SSE   ┌─────────────────────────┐
   Browser ───▶│  Frontend    │──────────────▶│ ingestion  (Go/Gin)     │──▶ PostgreSQL
-              │ Next.js/RTK  │               │  auth, ingest, outbox   │      (audit + outbox)
+              │ Next.js      │               │  auth, ingest, outbox   │      (audit + outbox)
               └──────┬───────┘               └──────────┬──────────────┘
                      │ GraphQL + SSE                    │ RabbitMQ: identity.events
                      ▼                                  ▼
@@ -103,7 +103,7 @@ UIGS/
 │   │   ├── app/{features,model,explain,assistant,api}.py
 │   │   ├── training/       # dataset generation + training scripts
 │   │   └── tests/
-│   └── frontend/           # Next.js + Redux Toolkit
+│   └── frontend/           # Next.js + TanStack Query
 ├── infra/
 │   ├── docker/  (postgres, neo4j, rabbitmq, prometheus, grafana provisioning)
 │   └── k8s/     (namespace, deployments, services, configmaps)
@@ -237,11 +237,10 @@ holds no database credentials; the graph context it needs is sent with each requ
 ### 4.4 Frontend (React / TypeScript)
 
 - Keep Next.js, Tailwind and Cytoscape components already built.
-- Replace `@tanstack/react-query` with **Redux Toolkit + RTK Query** (`graphqlBaseQuery`
-  for the graph API, `fetchBaseQuery` for ingestion). Tag-based cache invalidation
-  replaces manual `refetch()`.
+- Keep TanStack Query for server state. Redux Toolkit was planned but dropped: it would be
+  a rewrite with no visible benefit.
 - New: login/register + "Sign in with Google" pages, JWT in an httpOnly cookie, SSE
-  listener that dispatches `graphApi.util.invalidateTags(['Graph'])`, link-suggestion panel
+  listener that invalidates the graph and conflict queries, link-suggestion panel
   with SHAP bar chart, assistant chat panel with approve/reject buttons.
 - Sensitive claim values masked by default (click to reveal).
 - **Same-origin API through Vercel rewrites.** The browser only talks to the Vercel
@@ -279,7 +278,7 @@ holds no database credentials; the graph context it needs is sent with each requ
 | 2 | Unification | ✅ Done (Python) | Graph model, decomposition, conflicts, GraphQL |
 | **2b** | **Go port + hardening** | ✅ Done | `go.work`, `pkg/`, graph-engine in Go, JWT/OIDC, outbox, migrations, Redis |
 | **2c** | **Deploy the walking skeleton** | In progress (code done, deploy next) | Vercel + Render + managed data, CI/CD, demo account (§8) |
-| 3 | Experience | Partial | RTK Query migration, login, SSE live updates, conflict CAS UI, cold-start UX |
+| 3 | Experience | Partial | Login, SSE live updates, conflict CAS UI, cold-start UX |
 | 4 | Intelligence | Planned | XGBoost + SHAP link scorer, LangGraph assistant on Groq, evals |
 | 5 | Product readiness | Planned | Privacy/legal pages, data export/delete, monitoring, quotas, load test (§9) |
 
@@ -364,10 +363,10 @@ the deploy itself (Render, Vercel, GitHub settings) follows `docs/deploy.md`.
 
 | ID | Task |
 |---|---|
-| T3.1 | Redux store, `graphApi` (RTK Query + GraphQL base query), `ingestApi` |
+| T3.1 | Dropped: TanStack Query already covers server state, and there is no client state that needs a store |
 | T3.2 | Login/register/Google sign-in pages, protected dashboard routes |
 | T3.3 | SSE stream in graph-engine + client hook → live graph refresh |
-| T3.4 | Conflict panel uses `version` for CAS; shows "already resolved" on 409 |
+| T3.4 | Conflict panel shows "already resolved" on 409. No `version` field: a conflict only goes open → settled, and settling locks it and checks it is still open, which is the compare-and-set |
 | T3.5 | Masked claim values, audit-log page |
 | T3.6 | Component tests (Vitest + Testing Library) for upload, conflicts, graph |
 
