@@ -137,8 +137,12 @@ func (r *PostgresRepository) InsertRefreshToken(ctx context.Context, hash, userI
 	return nil
 }
 
+// rotationGrace lets a token be exchanged again just after its rotation: two tabs, or a
+// request whose response was lost, present the same token without anyone stealing it.
+const rotationGrace = 30 * time.Second
+
 // RotateRefreshToken revokes oldHash and stores newHash in the same family.
-// Presenting an already-revoked token revokes the whole family (reuse detection).
+// Presenting a token revoked longer ago than rotationGrace revokes the whole family (reuse detection).
 func (r *PostgresRepository) RotateRefreshToken(ctx context.Context, oldHash, newHash string, now, newExpiry time.Time) (userID string, err error) {
 	reused := false
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
@@ -155,7 +159,16 @@ func (r *PostgresRepository) RotateRefreshToken(ctx context.Context, oldHash, ne
 		if err != nil {
 			return fmt.Errorf("loading refresh token: %w", err)
 		}
-		if revokedAt != nil {
+		inGrace := false
+		if revokedAt != nil && now.Sub(*revokedAt) < rotationGrace {
+			// Logout revokes every token in the family, so a live one means this was a rotation.
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS (SELECT 1 FROM refresh_tokens
+				WHERE family_id = $1 AND revoked_at IS NULL AND expires_at > $2)`, familyID, now).Scan(&inGrace); err != nil {
+				return fmt.Errorf("checking token family: %w", err)
+			}
+		}
+		if revokedAt != nil && !inGrace {
 			if _, err := tx.Exec(ctx,
 				`UPDATE refresh_tokens SET revoked_at = $2 WHERE family_id = $1 AND revoked_at IS NULL`,
 				familyID, now); err != nil {
@@ -168,7 +181,7 @@ func (r *PostgresRepository) RotateRefreshToken(ctx context.Context, oldHash, ne
 		if !expiresAt.After(now) {
 			return ErrNotFound
 		}
-		if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $2 WHERE token_hash = $1`, oldHash, now); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $2 WHERE token_hash = $1 AND revoked_at IS NULL`, oldHash, now); err != nil {
 			return fmt.Errorf("revoking old token: %w", err)
 		}
 		if _, err := tx.Exec(ctx,

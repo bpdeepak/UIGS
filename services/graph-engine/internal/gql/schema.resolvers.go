@@ -71,9 +71,13 @@ func (r *queryResolver) IdentityGraph(ctx context.Context, userID *string) (*Ide
 		out.Nodes = append(out.Nodes, &GraphNode{NodeID: n.ID, NodeType: n.Type, Properties: n.Properties})
 	}
 	for _, e := range g.Edges {
-		out.Edges = append(out.Edges, &GraphEdge{
+		edge := &GraphEdge{
 			EdgeID: e.ID, EdgeType: e.Type, SourceID: e.SourceID, TargetID: e.TargetID, Confidence: e.Confidence,
-		})
+		}
+		if e.PreferredClaimID != "" {
+			edge.PreferredClaimID = &e.PreferredClaimID
+		}
+		out.Edges = append(out.Edges, edge)
 	}
 	return out, nil
 }

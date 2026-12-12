@@ -290,12 +290,17 @@ func TestIngest_Rejections(t *testing.T) {
 	oidcTypedVC := sampleVC()
 	oidcTypedVC["payload"].(map[string]any)["type"] = []any{"VerifiableCredential", "OIDCCredential"}
 
+	badDateVC := sampleVC()
+	badDateVC["payload"].(map[string]any)["issuanceDate"] = "yesterday"
+
 	tests := []struct {
 		name   string
 		authz  string
 		body   any
 		status int
 	}{
+		{"unparseable date", h.bearer(t, "u"), badDateVC, http.StatusUnprocessableEntity},
+		{"manual source has no consumer", h.bearer(t, "u"), map[string]any{"source_type": "MANUAL", "payload": map[string]any{"a": 1}}, http.StatusUnprocessableEntity},
 		{"no token", "", sampleVC(), http.StatusUnauthorized},
 		{"oidc cannot be posted directly", h.bearer(t, "u"), map[string]any{"source_type": "OIDC", "payload": map[string]any{"iss": "https://accounts.google.com"}}, http.StatusUnprocessableEntity},
 		{"invalid vc", h.bearer(t, "u"), badVC, http.StatusUnprocessableEntity},
