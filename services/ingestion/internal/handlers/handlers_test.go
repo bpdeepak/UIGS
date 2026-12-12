@@ -302,6 +302,7 @@ func TestIngest_Rejections(t *testing.T) {
 		{"vc posing as google sign-in", h.bearer(t, "u"), googleVC, http.StatusUnprocessableEntity},
 		{"vc typed as oidc credential", h.bearer(t, "u"), oidcTypedVC, http.StatusUnprocessableEntity},
 		{"unknown source type", h.bearer(t, "u"), map[string]any{"source_type": "X", "payload": map[string]any{}}, http.StatusBadRequest},
+		{"decisions cannot be posted directly", h.bearer(t, "u"), map[string]any{"source_type": "DECISION", "payload": map[string]any{"conflict_id": "c"}}, http.StatusBadRequest},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

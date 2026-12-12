@@ -100,6 +100,8 @@ services:
       - REDIS_URL=redis://redis:6379/0
       # Both services must share this secret: ingestion signs tokens, the graph engine checks them.
       - JWT_SECRET=${JWT_SECRET:-dev_only_jwt_secret_change_me_0123456789}
+      # Signs graph-engine -> ingestion calls (recording conflict decisions); both must match.
+      - INTERNAL_HMAC_SECRET=${INTERNAL_HMAC_SECRET:-dev_only_internal_secret_change_me_0123456789}
       - APP_ENV=development
       # The dashboard has no login page yet; tokenless requests act as the demo user.
       - ALLOW_ANONYMOUS_DEV=${ALLOW_ANONYMOUS_DEV:-true}
@@ -133,6 +135,8 @@ services:
       - RABBITMQ_URL=amqp://${RABBITMQ_USER:-uigs_rabbit}:${RABBITMQ_PASSWORD:-rabbit_password_2024}@rabbitmq:5672/
       - REDIS_URL=redis://redis:6379/0
       - JWT_SECRET=${JWT_SECRET:-dev_only_jwt_secret_change_me_0123456789}
+      - INTERNAL_HMAC_SECRET=${INTERNAL_HMAC_SECRET:-dev_only_internal_secret_change_me_0123456789}
+      - INGESTION_INTERNAL_URL=http://ingestion:${INGESTION_PORT:-8081}
       - APP_ENV=development
       - ALLOW_ANONYMOUS_DEV=${ALLOW_ANONYMOUS_DEV:-true}
       - FRONTEND_URL=http://localhost:${FRONTEND_PORT:-3000}

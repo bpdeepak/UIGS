@@ -5,9 +5,13 @@ package gql
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 
+	"github.com/uigs/graph-engine/internal/decisions"
 	"github.com/uigs/graph-engine/internal/graph"
 	"github.com/uigs/pkg/auth"
+	"github.com/uigs/pkg/models"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
@@ -17,7 +21,13 @@ type GraphReader interface {
 	UserGraph(ctx context.Context, userID string) (graph.UserGraph, error)
 	NodeByID(ctx context.Context, userID, nodeID string) (*graph.Node, error)
 	Conflicts(ctx context.Context, userID string) ([]graph.Conflict, error)
+	CheckResolvable(ctx context.Context, userID, conflictID, preferredClaimID string) (graph.ConflictRef, error)
 	ResolveConflict(ctx context.Context, userID, conflictID, preferredClaimID string) error
+}
+
+// DecisionRecorder stores decisions in the audit log; decisions.Client implements it.
+type DecisionRecorder interface {
+	Record(ctx context.Context, userID string, d models.Decision) error
 }
 
 // GraphCache is a read-through cache for user graphs (optional).
@@ -37,6 +47,10 @@ type Resolver struct {
 	Store GraphReader
 	Queue QueueDrainer
 	Cache GraphCache // nil disables caching
+	// Decisions, when set, is the arbiter of concurrent resolves and makes them
+	// survive a graph rebuild. nil (bare local runs) leaves that to Neo4j alone.
+	Decisions DecisionRecorder
+	Logger    *slog.Logger // nil uses slog.Default
 	// ManualProcessing enables processPendingEvents; it drains the shared queue,
 	// so it is a dev helper and production config refuses it.
 	ManualProcessing bool
@@ -68,4 +82,61 @@ func (r *Resolver) userGraph(ctx context.Context, userID string) (graph.UserGrap
 
 func codedError(msg, code string) *gqlerror.Error {
 	return &gqlerror.Error{Message: msg, Extensions: map[string]any{"code": code}}
+}
+
+// resolveConflict checks the conflict in Neo4j, records the decision (the first
+// recorded one wins), then applies it to the graph.
+func (r *Resolver) resolveConflict(ctx context.Context, userID, conflictID, preferred string) (bool, error) {
+	ref, err := r.Store.CheckResolvable(ctx, userID, conflictID, preferred)
+	if err != nil {
+		return resolveError(err)
+	}
+	if r.Decisions == nil {
+		if err := r.Store.ResolveConflict(ctx, userID, ref.ID, preferred); err != nil {
+			return resolveError(err)
+		}
+		r.invalidate(ctx, userID)
+		return true, nil
+	}
+
+	d := models.Decision{ConflictID: ref.ID, ClaimAID: ref.ClaimAID, ClaimBID: ref.ClaimBID, PreferredClaimID: preferred}
+	switch err := r.Decisions.Record(ctx, userID, d); {
+	case errors.Is(err, decisions.ErrAlreadyDecided):
+		return false, codedError(graph.ErrAlreadyResolved.Error(), "ALREADY_RESOLVED")
+	case err != nil:
+		r.log().Error("recording decision failed", "conflict_id", ref.ID, "error", err)
+		return false, codedError("could not save your choice, please try again", "INTERNAL_SERVER_ERROR")
+	}
+	// The decision stands from here on: if this write fails, its queued event applies it.
+	if err := r.Store.ResolveConflict(ctx, userID, ref.ID, preferred); err != nil && !errors.Is(err, graph.ErrAlreadyResolved) {
+		r.log().Warn("applying recorded decision failed; the queued event will apply it", "conflict_id", ref.ID, "error", err)
+	}
+	r.invalidate(ctx, userID)
+	return true, nil
+}
+
+func resolveError(err error) (bool, error) {
+	switch {
+	case errors.Is(err, graph.ErrConflictNotFound):
+		return false, nil
+	case errors.Is(err, graph.ErrNotInConflict):
+		return false, codedError(graph.ErrNotInConflict.Error(), "BAD_USER_INPUT")
+	case errors.Is(err, graph.ErrAlreadyResolved):
+		return false, codedError(graph.ErrAlreadyResolved.Error(), "ALREADY_RESOLVED")
+	default:
+		return false, err
+	}
+}
+
+func (r *Resolver) invalidate(ctx context.Context, userID string) {
+	if r.Cache != nil {
+		r.Cache.Invalidate(ctx, userID)
+	}
+}
+
+func (r *Resolver) log() *slog.Logger {
+	if r.Logger != nil {
+		return r.Logger
+	}
+	return slog.Default()
 }

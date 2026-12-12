@@ -7,10 +7,7 @@ package gql
 
 import (
 	"context"
-	"errors"
 	"time"
-
-	"github.com/uigs/graph-engine/internal/graph"
 )
 
 // ProcessPendingEvents is the resolver for the processPendingEvents field.
@@ -34,21 +31,7 @@ func (r *mutationResolver) ResolveConflict(ctx context.Context, conflictID strin
 	if err != nil {
 		return false, err
 	}
-	err = r.Store.ResolveConflict(ctx, userID, conflictID, preferredClaimID)
-	switch {
-	case errors.Is(err, graph.ErrConflictNotFound):
-		return false, nil
-	case errors.Is(err, graph.ErrNotInConflict):
-		return false, codedError(graph.ErrNotInConflict.Error(), "BAD_USER_INPUT")
-	case errors.Is(err, graph.ErrAlreadyResolved):
-		return false, codedError(graph.ErrAlreadyResolved.Error(), "ALREADY_RESOLVED")
-	case err != nil:
-		return false, err
-	}
-	if r.Cache != nil {
-		r.Cache.Invalidate(ctx, userID)
-	}
-	return true, nil
+	return r.resolveConflict(ctx, userID, conflictID, preferredClaimID)
 }
 
 // Health is the resolver for the health field.

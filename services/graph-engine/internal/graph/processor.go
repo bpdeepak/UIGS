@@ -2,14 +2,18 @@ package graph
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 
 	"github.com/uigs/pkg/models"
 )
 
-// Applier writes a decomposed event; *Store implements it.
+// Applier writes events to the graph; *Store implements it.
 type Applier interface {
 	Apply(ctx context.Context, d Decomposition) (ApplyResult, error)
+	// ApplyDecision resolves a conflict; changed is false if it was already resolved or is gone.
+	ApplyDecision(ctx context.Context, userID string, d models.Decision) (changed bool, err error)
 }
 
 // Hooks are optional callbacks run after an event is applied. Both are
@@ -36,6 +40,9 @@ func NewProcessor(store Applier, hooks Hooks, logger *slog.Logger) *Processor {
 
 // Handle decomposes the event and applies it; it implements consumer.Handler.
 func (p *Processor) Handle(ctx context.Context, msg models.QueueMessage) error {
+	if msg.SourceType == models.SourceTypeDecision {
+		return p.handleDecision(ctx, msg)
+	}
 	d, err := Decompose(msg)
 	if err != nil {
 		return err
@@ -54,4 +61,37 @@ func (p *Processor) Handle(ctx context.Context, msg models.QueueMessage) error {
 		"event_id", msg.EventID, "user_id", msg.UserID, "source_type", msg.SourceType,
 		"duplicate", res.Duplicate, "claims", res.Claims, "conflicts", res.Conflicts)
 	return nil
+}
+
+func (p *Processor) handleDecision(ctx context.Context, msg models.QueueMessage) error {
+	d, err := decodeDecision(msg)
+	if err != nil {
+		return err
+	}
+	changed, err := p.store.ApplyDecision(ctx, msg.UserID, d)
+	if err != nil {
+		return err
+	}
+	if changed && p.hooks.GraphChanged != nil {
+		p.hooks.GraphChanged(ctx, msg.UserID)
+	}
+	p.logger.Info("decision applied", "event_id", msg.EventID, "user_id", msg.UserID,
+		"conflict_id", d.ConflictID, "changed", changed)
+	return nil
+}
+
+func decodeDecision(msg models.QueueMessage) (models.Decision, error) {
+	var d models.Decision
+	raw, err := json.Marshal(msg.Payload)
+	if err == nil {
+		err = json.Unmarshal(raw, &d)
+	}
+	if err != nil {
+		return d, fmt.Errorf("%w: decision payload: %v", ErrInvalidEvent, err)
+	}
+	if msg.UserID == "" || d.ConflictID == "" || d.ClaimAID == "" || d.ClaimBID == "" ||
+		(d.PreferredClaimID != d.ClaimAID && d.PreferredClaimID != d.ClaimBID) {
+		return d, fmt.Errorf("%w: decision needs a user, a conflict, both claims and one of them preferred", ErrInvalidEvent)
+	}
+	return d, nil
 }

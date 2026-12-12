@@ -117,12 +117,7 @@ func run(logger *slog.Logger) error {
 	router.GET("/health", handlers.HandleHealth)
 	router.GET("/ready", handlers.HandleReadiness(
 		handlers.Check{Name: "postgres", Fn: repo.Ping},
-		handlers.Check{Name: "rabbitmq", Fn: func(context.Context) error {
-			if !publisher.Connected() {
-				return errors.New("disconnected")
-			}
-			return nil
-		}},
+		handlers.Check{Name: "rabbitmq", Fn: publisher.Ping},
 	))
 
 	v1 := router.Group("/api/v1")
@@ -139,6 +134,14 @@ func run(logger *slog.Logger) error {
 		v1.GET("/events", requireAuth, ingest.HandleGetUserEvents)
 		v1.GET("/events/:id", requireAuth, ingest.HandleGetEvent)
 	}
+
+	serviceKey, err := auth.NewServiceKey(cfg.InternalSecret)
+	if err != nil {
+		return fmt.Errorf("INTERNAL_HMAC_SECRET: %w", err)
+	}
+	// Only the graph engine records decisions: it has checked the conflict against the graph.
+	router.POST("/internal/v1/decisions", auth.RequireService(serviceKey, nil),
+		handlers.NewDecisionHandler(repo, relay, logger).Record)
 
 	oidcH, err := handlers.NewOIDCHandler(ctx, handlers.OIDCConfig{
 		ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, RedirectURL: cfg.GoogleRedirectURL,

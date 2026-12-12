@@ -9,6 +9,7 @@ func setProdEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("INTERNAL_HMAC_SECRET", "fedcba9876543210fedcba9876543210")
 	t.Setenv("POSTGRES_URL", "postgres://u:p@ep-x.neon.tech/db?sslmode=require")
 	t.Setenv("RABBITMQ_URL", "amqps://u:p@x.cloudamqp.com/v")
 	t.Setenv("FRONTEND_URL", "https://uigs.vercel.app")
@@ -36,6 +37,7 @@ func TestLoad_ProductionRejectsUnsafeSettings(t *testing.T) {
 		{"insecure cookies", "COOKIE_SECURE", "false", "COOKIE_SECURE"},
 		{"wildcard cors", "CORS_ALLOWED_ORIGINS", "*", "CORS_ALLOWED_ORIGINS"},
 		{"default jwt secret", "JWT_SECRET", "dev_only_jwt_secret_change_me_0123456789", "JWT_SECRET"},
+		{"default internal secret", "INTERNAL_HMAC_SECRET", "", "INTERNAL_HMAC_SECRET"},
 		{"plaintext broker", "RABBITMQ_URL", "amqp://u:p@broker.example.com/", "RABBITMQ_URL"},
 	}
 	for _, tc := range tests {
