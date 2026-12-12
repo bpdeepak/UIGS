@@ -1,9 +1,7 @@
-import { Suspense } from 'react';
 import Link from 'next/link';
 import { CredentialDocument } from '@/components/document/CredentialDocument';
 import { ConflictThread } from '@/components/document/ConflictThread';
 import { FactTable } from '@/components/profile/FactTable';
-import { SignedOutNotice } from '@/components/session/SignedOutNotice';
 import { TryDemoButton } from '@/components/session/TryDemoButton';
 import { Logo } from '@/components/ui/Logo';
 import { buttonClass } from '@/components/ui/button';
@@ -15,15 +13,18 @@ const EMAIL = (id: string) => `${id}/email`;
 export default function HomePage() {
   return (
     <div className="min-h-screen overflow-x-clip">
-      <Suspense>
-        <SignedOutNotice />
-      </Suspense>
       <div className="mx-auto max-w-[1240px] px-5 md:px-8">
         <header className="flex h-16 items-center justify-between md:h-20">
           <Logo />
-          <Link href="/dashboard" className={buttonClass('secondary', 'sm')}>
-            Open dashboard
-          </Link>
+          <nav aria-label="Account" className="flex items-center gap-1">
+            {/* The dashboard lets a signed-in visitor straight through and sends others to sign in. */}
+            <Link href="/dashboard" className={buttonClass('quiet', 'sm')}>
+              Sign in
+            </Link>
+            <Link href="/register" className={buttonClass('secondary', 'sm')}>
+              Create account
+            </Link>
+          </nav>
         </header>
 
         <section className="grid items-center gap-x-12 gap-y-14 pt-10 pb-16 lg:min-h-[calc(100vh-80px)] lg:grid-cols-[5fr_6fr] lg:pt-0 lg:pb-12">

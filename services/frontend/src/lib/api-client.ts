@@ -1,7 +1,7 @@
 /**
  * Ingestion service: sessions and credential upload.
  */
-import { getJSON, postJSON } from './http';
+import { getJSON, postJSON, publicJSON } from './http';
 
 export interface IngestRequest {
   source_type: 'VC' | 'OIDC' | 'MANUAL';
@@ -24,7 +24,25 @@ export function ingestCredential(data: IngestRequest): Promise<IngestResponse> {
 }
 
 export function signInDemo(): Promise<unknown> {
-  return postJSON('/api/v1/auth/demo');
+  return publicJSON('/api/v1/auth/demo', {});
+}
+
+export interface Account {
+  email: string;
+  password: string;
+  display_name?: string;
+}
+
+export function signIn(account: Account): Promise<unknown> {
+  return publicJSON('/api/v1/auth/login', account);
+}
+
+export function register(account: Account): Promise<unknown> {
+  return publicJSON('/api/v1/auth/register', account);
+}
+
+export function fetchProviders(): Promise<{ google: boolean; demo: boolean }> {
+  return publicJSON('/api/v1/auth/providers');
 }
 
 export function signOut(): Promise<unknown> {

@@ -190,3 +190,18 @@ func TestFingerprint(t *testing.T) {
 		}
 	}
 }
+
+func TestFingerprint_RepeatedSignInIsOneIdentity(t *testing.T) {
+	signIn := func(event string, at time.Time) string {
+		d, err := Decompose(models.QueueMessage{EventID: event, UserID: "u", SourceType: models.SourceTypeOIDC, Timestamp: at,
+			Payload: map[string]any{"iss": "https://accounts.google.com", "sub": "1", "email": "a@example.com"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Fingerprint()
+	}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if signIn("e1", now) != signIn("e2", now.Add(24*time.Hour)) {
+		t.Error("signing in twice produced two different identities")
+	}
+}

@@ -101,7 +101,8 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		errorJSON(c, http.StatusBadRequest, "invalid_request", "email and password are required")
 		return
 	}
-	if _, err := mail.ParseAddress(req.Email); err != nil {
+	// ParseAddress also accepts "Name <a@b.com>", which must not be stored as an email.
+	if addr, err := mail.ParseAddress(req.Email); err != nil || addr.Address != strings.TrimSpace(req.Email) {
 		errorJSON(c, http.StatusBadRequest, "invalid_email", "Enter a valid email address")
 		return
 	}
@@ -170,6 +171,14 @@ func (h *AuthHandler) Demo(c *gin.Context) {
 		return
 	}
 	h.startSession(c, http.StatusOK, h.cfg.DemoUserID)
+}
+
+// Providers tells the sign-in page which optional methods this deployment offers.
+// GET /api/v1/auth/providers
+func (h *AuthHandler) Providers(google bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"google": google, "demo": h.cfg.DemoUserID != ""})
+	}
 }
 
 // Refresh exchanges a refresh token for a new access + refresh pair.

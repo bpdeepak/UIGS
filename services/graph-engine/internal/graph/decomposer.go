@@ -46,6 +46,9 @@ type Decomposition struct {
 // Fingerprint is equal for two uploads of the same credential, whatever event carried them.
 func (d Decomposition) Fingerprint() string {
 	c := d.Credential
+	if c.Source == string(models.SourceTypeOIDC) {
+		c.IssuanceDate = "" // the sign-in time: signing in again is not a new credential
+	}
 	parts := []string{c.Source, c.Issuer, c.IssuerName, c.Type, c.IssuanceDate, c.ExpirationDate}
 	for _, claim := range d.Claims {
 		parts = append(parts, claim.Attribute, claim.Value)

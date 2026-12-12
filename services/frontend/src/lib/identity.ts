@@ -47,6 +47,8 @@ export interface DisputeSide {
 // Red stays out of this list: it only ever means a conflict.
 const INKS = ['#17573f', '#2f4a6d', '#6d3b57', '#76531b', '#1f5a66', '#4d4a3f', '#4a4380', '#5c5f1e'];
 
+const ISSUER_NAMES: Record<string, string> = { 'https://accounts.google.com': 'Google' };
+
 const text = (value: unknown) => (value === null || value === undefined ? '' : String(value));
 
 /** Turns the flat node and edge lists into documents with their claims. */
@@ -87,7 +89,7 @@ function toDocument(node: GraphNode, claims: DocumentClaim[], ink: string): Iden
   return {
     id: node.nodeId,
     type: credentialTitle(text(p.credential_type)),
-    issuer: text(p.issuer_name) || text(p.issuer) || 'Unknown issuer',
+    issuer: text(p.issuer_name) || ISSUER_NAMES[text(p.issuer)] || text(p.issuer) || 'Unknown issuer',
     issuerId: text(p.issuer),
     issuedAt: text(p.issuance_date) || undefined,
     expiresAt: text(p.expiration_date) || undefined,
@@ -214,6 +216,7 @@ export function attributeLabel(attribute: string): string {
 
 /** `UniversityDegreeCredential` -> `University degree`. */
 export function credentialTitle(type: string): string {
+  if (type === 'OIDCCredential') return 'Sign-in account';
   const name = type.replace(/Credential$/, '');
   return name && name !== 'Verifiable' ? sentence(words(name)) : 'Credential';
 }

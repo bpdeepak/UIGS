@@ -290,6 +290,8 @@ func TestIngest_Rejections(t *testing.T) {
 	oidcTypedVC := sampleVC()
 	oidcTypedVC["payload"].(map[string]any)["type"] = []any{"VerifiableCredential", "OIDCCredential"}
 
+	googleNamedVC := sampleVC()
+	googleNamedVC["payload"].(map[string]any)["issuer"] = map[string]any{"id": "did:example:x", "name": " Google "}
 	badDateVC := sampleVC()
 	badDateVC["payload"].(map[string]any)["issuanceDate"] = "yesterday"
 
@@ -299,6 +301,7 @@ func TestIngest_Rejections(t *testing.T) {
 		body   any
 		status int
 	}{
+		{"vc named after google", h.bearer(t, "u"), googleNamedVC, http.StatusUnprocessableEntity},
 		{"unparseable date", h.bearer(t, "u"), badDateVC, http.StatusUnprocessableEntity},
 		{"manual source has no consumer", h.bearer(t, "u"), map[string]any{"source_type": "MANUAL", "payload": map[string]any{"a": 1}}, http.StatusUnprocessableEntity},
 		{"no token", "", sampleVC(), http.StatusUnauthorized},
@@ -429,6 +432,7 @@ func TestRegister_Validation(t *testing.T) {
 		body map[string]any
 	}{
 		{"bad email", map[string]any{"email": "not-an-email", "password": "long enough pw"}},
+		{"email with a display name", map[string]any{"email": "Jane <a@b.com>", "password": "long enough pw"}},
 		{"short password", map[string]any{"email": "a@b.com", "password": "short"}},
 		{"too long for bcrypt", map[string]any{"email": "a@b.com", "password": strings.Repeat("x", 73)}},
 	}

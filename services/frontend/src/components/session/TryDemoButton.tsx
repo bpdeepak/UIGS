@@ -2,12 +2,14 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { signInDemo, wakeGraphEngine } from '@/lib/api-client';
 import { buttonClass } from '@/components/ui/button';
 import { WakingNotice } from './WakingNotice';
 
 export function TryDemoButton() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -17,6 +19,7 @@ export function TryDemoButton() {
     wakeGraphEngine(); // wake both services in parallel rather than one after the other
     try {
       await signInDemo();
+      queryClient.clear(); // may hold another account's data
       router.push('/dashboard');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start the demo');

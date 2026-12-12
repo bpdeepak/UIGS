@@ -101,9 +101,14 @@ func (vc *VerifiableCredential) hasNamedIssuer() bool {
 	if strings.TrimSpace(vc.GetIssuerID()) != "" {
 		return true
 	}
+	return strings.TrimSpace(vc.GetIssuerName()) != ""
+}
+
+// GetIssuerName returns the issuer's display name, or "" if it only has an identifier.
+func (vc *VerifiableCredential) GetIssuerName() string {
 	issuer, _ := vc.Issuer.(map[string]interface{})
 	name, _ := issuer["name"].(string)
-	return strings.TrimSpace(name) != ""
+	return name
 }
 
 // IsCredentialDate reports whether s is a date format credentials use in practice.

@@ -62,6 +62,12 @@ export async function postJSON<T>(path: string, body?: unknown, headers?: Header
   return readJSON<T>(res);
 }
 
+/** For endpoints that work without a session, where a 401 is an answer and not an expired session. */
+export async function publicJSON<T>(path: string, body?: unknown): Promise<T> {
+  const init = body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  return readJSON<T>(await send(path, init));
+}
+
 export async function getJSON<T>(path: string): Promise<T> {
   return readJSON<T>(await apiFetch(path));
 }

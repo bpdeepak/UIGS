@@ -239,7 +239,7 @@ func validateVC(payload map[string]any) error {
 	if err := vc.Validate(); err != nil {
 		return err
 	}
-	if reservedIssuers[strings.TrimRight(strings.ToLower(strings.TrimSpace(vc.GetIssuerID())), "/")] {
+	if isReservedIssuer(vc.GetIssuerID()) || isReservedIssuer(vc.GetIssuerName()) { // the name is what people see
 		return errors.New("issuer is reserved for sign-in providers; sign in with that provider instead")
 	}
 	for _, t := range vc.Type {
@@ -255,6 +255,11 @@ func validateVC(payload map[string]any) error {
 var reservedIssuers = map[string]bool{
 	"https://accounts.google.com": true,
 	"accounts.google.com":         true,
+	"google":                      true,
+}
+
+func isReservedIssuer(s string) bool {
+	return reservedIssuers[strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), "/")]
 }
 
 func checksum(data []byte) string {

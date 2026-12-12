@@ -164,6 +164,7 @@ func run(logger *slog.Logger) error {
 		router.GET("/auth/oidc/google/login", oidcH.Login)
 		router.GET("/auth/oidc/google/callback", oidcH.Callback)
 	}
+	v1.GET("/auth/providers", authH.Providers(err == nil))
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),

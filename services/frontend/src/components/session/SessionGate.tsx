@@ -22,7 +22,7 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
       {me.isError && !leaving ? (
         <ErrorState title="The server could not be reached" message={me.error.message} onRetry={() => me.refetch()} />
       ) : (
-        <Loading label={leaving ? 'Taking you to the start page' : 'Opening your dashboard'}>
+        <Loading label={leaving ? 'Taking you to sign in' : 'Opening your dashboard'}>
           {!leaving && <WakingNotice />}
         </Loading>
       )}
