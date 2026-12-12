@@ -439,6 +439,9 @@ func (s *Store) Conflicts(ctx context.Context, userID string) ([]Conflict, error
 	out := make([]Conflict, 0, len(res.Records))
 	for _, rec := range res.Records {
 		m := rec.AsMap()
+		if !IsSingleValued(asString(m["attribute"])) {
+			continue // recorded before conflicts were limited to single-valued facts
+		}
 		id := asString(m["id"])
 		if id == "" {
 			id = asString(m["element_id"])

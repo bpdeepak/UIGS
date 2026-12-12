@@ -42,8 +42,23 @@ func NormalizeValue(v string) string {
 	return strings.ToLower(v)
 }
 
-// FindConflicts pairs each new claim with every existing claim of the same
-// attribute whose normalised value differs. Claims listed in newIDs are never
+// singleValued lists facts a person has only one true value for. Two degrees, jobs or
+// skill lists are both true at once, so any other attribute never conflicts.
+var singleValued = map[string]bool{
+	"name": true, "fullname": true, "givenname": true, "firstname": true, "middlename": true,
+	"familyname": true, "lastname": true, "surname": true,
+	"dateofbirth": true, "birthdate": true, "dob": true, "placeofbirth": true, "birthplace": true,
+	"gender": true, "sex": true, "nationality": true, "email": true, "emailaddress": true,
+}
+
+// IsSingleValued reports whether two different values of attribute contradict each other.
+// Spelling variants (givenName, given_name) count as one; nested facts (degree.name) never match.
+func IsSingleValued(attribute string) bool {
+	return singleValued[strings.ToLower(strings.NewReplacer("_", "", "-", "", " ", "").Replace(attribute))]
+}
+
+// FindConflicts pairs each new claim of a single-valued attribute with every existing
+// claim of the same attribute whose normalised value differs. Claims listed in newIDs are never
 // compared with each other, so one credential cannot conflict with itself.
 func FindConflicts(newClaims []StoredClaim, existing []StoredClaim) []ConflictPair {
 	isNew := make(map[string]bool, len(newClaims))
@@ -60,6 +75,9 @@ func FindConflicts(newClaims []StoredClaim, existing []StoredClaim) []ConflictPa
 
 	var pairs []ConflictPair
 	for _, n := range newClaims {
+		if !IsSingleValued(n.Attribute) {
+			continue
+		}
 		want := NormalizeValue(n.Value)
 		for _, e := range byAttr[n.Attribute] {
 			if NormalizeValue(e.Value) != want {

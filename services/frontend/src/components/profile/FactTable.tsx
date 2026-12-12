@@ -6,7 +6,7 @@ const STATE_LABEL = {
   agreed: null,
   disputed: 'Disputed',
   settled: 'Settled',
-  differs: 'Values differ',
+  differs: 'Several values',
 } as const;
 
 interface FactTableProps {
