@@ -36,27 +36,30 @@ type RateLimiter struct {
 // NewRateLimiter wraps a client.
 func NewRateLimiter(rdb redis.Cmdable) *RateLimiter { return &RateLimiter{rdb: rdb, now: time.Now} }
 
-// slidingWindow drops hits older than the window, records this one and returns the count.
+// slidingWindow drops hits older than the window and records this one only if it is
+// allowed, so a flood can't grow the set past limit. Returns 1 if allowed, else 0.
 var slidingWindow = redis.NewScript(`
-local now, window = tonumber(ARGV[1]), tonumber(ARGV[2])
+local now, window, limit = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
-redis.call('ZADD', KEYS[1], now, ARGV[3])
+if redis.call('ZCARD', KEYS[1]) >= limit then
+  return 0
+end
+redis.call('ZADD', KEYS[1], now, ARGV[4])
 redis.call('PEXPIRE', KEYS[1], window)
-return redis.call('ZCARD', KEYS[1])`)
+return 1`)
 
-// Allow counts one hit for key and reports whether it is within limit per window.
-// Refused hits count too, so hammering a limited key keeps it limited.
+// Allow reports whether one more hit for key fits within limit per window, and records it if so.
 func (l *RateLimiter) Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
 	now := l.now().UnixMilli()
 	member, err := hitID(now)
 	if err != nil {
 		return false, err
 	}
-	count, err := slidingWindow.Run(ctx, l.rdb, []string{"rl:" + key}, now, window.Milliseconds(), member).Int64()
+	allowed, err := slidingWindow.Run(ctx, l.rdb, []string{"rl:" + key}, now, window.Milliseconds(), limit, member).Int64()
 	if err != nil {
 		return false, fmt.Errorf("rate limit %s: %w", key, err)
 	}
-	return count <= int64(limit), nil
+	return allowed == 1, nil
 }
 
 // hitID makes each hit a distinct set member, even two in the same millisecond.

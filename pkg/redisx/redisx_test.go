@@ -66,6 +66,22 @@ func TestRateLimiter_SlidingWindow(t *testing.T) {
 	hit(true, "once the first hits are a full window old")
 }
 
+func TestRateLimiter_RefusedHitsAreNotStored(t *testing.T) {
+	rdb, mr := newClient(t)
+	l := NewRateLimiter(rdb)
+	ctx := context.Background()
+	for range 50 {
+		if _, err := l.Allow(ctx, "flood", 3, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A flood must not grow Redis memory: only allowed hits are kept.
+	members, err := mr.ZMembers("rl:flood")
+	if err != nil || len(members) != 3 {
+		t.Fatalf("stored %d hits (err %v), want 3", len(members), err)
+	}
+}
+
 func TestIdempotency(t *testing.T) {
 	rdb, _ := newClient(t)
 	idem := NewIdempotency(rdb, time.Hour)
