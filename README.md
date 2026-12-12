@@ -11,7 +11,7 @@ A user-centric identity management platform that represents digital identity as 
 | 1 | Foundation (Infrastructure + Ingestion) | ✅ Complete |
 | 2 | Unification (Graph Engine) | ✅ Complete |
 | 2b | Go port + hardening (auth, outbox, Redis) | ✅ Complete |
-| 2c | Deploy (Vercel, Render, managed free tiers) | 🔜 Next |
+| 2c | Deploy (Vercel, Render, managed free tiers) | 🟡 Code done, deploying ([guide](docs/deploy.md)) |
 | 3 | Experience (Frontend Dashboard) | 🟡 Partial |
 | 4 | Intelligence (AI/Privacy Features) | 🔜 Planned |
 
@@ -230,7 +230,13 @@ make test-api   # Test API with curl
 make seed       # Ingest sample credentials (includes a date-of-birth conflict)
 make login-demo # Print a demo access token for curl
 make rebuild-graph  # Rebuild Neo4j from the audit log
+make prod-local-up  # Run the Go services locally against the cloud services in .env.production
+make smoke          # Smoke-test a deployment (prod-local by default)
 ```
+
+Deploying to the free tiers (Render, Vercel, Neon, AuraDB, CloudAMQP, Upstash): see
+[docs/deploy.md](docs/deploy.md). CI (`.github/workflows/ci.yml`) runs formatting, vet, race
+tests, the frontend build and the end-to-end suite on every PR and on `main`.
 
 ## 🏢 Architecture
 
@@ -280,6 +286,7 @@ See the `docs/` folder for comprehensive documentation:
 - **[Implementation](docs/implementation_plan.txt)** - Detailed specs
 - **[Phase 1 Report](docs/phase1_report.txt)** - Foundation completion
 - **[Phase 2 Report](docs/phase2_report.txt)** - Graph Engine completion
+- **[Deploy guide](docs/deploy.md)** - Free-tier production setup
 
 ## 📄 License
 

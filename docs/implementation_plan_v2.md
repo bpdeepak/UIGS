@@ -127,6 +127,7 @@ Existing endpoints stay. Additions:
 | `/api/v1/ingest` | POST | Now requires JWT; `user_id` comes from the token, never the body |
 | `/api/v1/events/{id}`, `/api/v1/users/me/events` | GET | Audit log, scoped to the caller |
 | `/internal/v1/decisions` | POST | Graph-engine only (HMAC-signed): records a conflict resolution as a `DECISION` audit event |
+| `/internal/v1/demo/reset` | POST | Nightly workflow only (HMAC-signed): records one `RESET` event that swaps the demo account's graph for the credentials it carries |
 | `/metrics` | GET | Prometheus |
 
 Key design points:
@@ -277,7 +278,7 @@ holds no database credentials; the graph context it needs is sent with each requ
 | 1 | Foundation | ✅ Done | Go ingestion, Postgres, RabbitMQ, Compose |
 | 2 | Unification | ✅ Done (Python) | Graph model, decomposition, conflicts, GraphQL |
 | **2b** | **Go port + hardening** | ✅ Done | `go.work`, `pkg/`, graph-engine in Go, JWT/OIDC, outbox, migrations, Redis |
-| **2c** | **Deploy the walking skeleton** | Next | Vercel + Render + managed data, CI/CD, demo account (§8) |
+| **2c** | **Deploy the walking skeleton** | In progress (code done, deploy next) | Vercel + Render + managed data, CI/CD, demo account (§8) |
 | 3 | Experience | Partial | RTK Query migration, login, SSE live updates, conflict CAS UI, cold-start UX |
 | 4 | Intelligence | Planned | XGBoost + SHAP link scorer, LangGraph assistant on Groq, evals |
 | 5 | Product readiness | Planned | Privacy/legal pages, data export/delete, monitoring, quotas, load test (§9) |
@@ -328,6 +329,26 @@ This pulled the HMAC part of T4.1 forward into `pkg/auth`.
 | T2b.13 | `replay` command: rebuild Neo4j from the Postgres audit log | Wiping Neo4j and replaying gives an identical graph (Neo4j becomes a rebuildable projection) |
 
 ### Phase 2c — Deploy the walking skeleton (≈ 4 days)
+
+Progress (branch `feat/phase-2c-deploy`): the code side is done and checked locally;
+the deploy itself (Render, Vercel, GitHub settings) follows `docs/deploy.md`.
+- T2c.1: `make prod-local-up` + `make smoke` passed against Neon, AuraDB, CloudAMQP and
+  Upstash (TLS everywhere; both services also start with `APP_ENV=production`).
+- T2c.2: `render.yaml` with `autoDeployTrigger: checksPass`, so Render deploys only commits
+  whose CI passed. That replaces the deploy hooks planned in T2c.4, and GitHub holds no Render secrets.
+  Health check is `/health`: `/ready` fails while AuraDB is paused, and Render would restart a healthy process.
+- T2c.3: the frontend calls same-origin `/api/v1/*` and `/graphql`, rewritten by Next.js, so the
+  session cookies are first-party. "Try the demo", a session gate, sign out, conflict resolution
+  wired to the mutation, and a "servers are waking up" notice for cold starts.
+- T2c.4: `.github/workflows/ci.yml`: gofmt, vet, race tests (with Postgres), frontend lint and build,
+  and the Compose e2e suite.
+- T2c.5: covered by a test: four instances migrating one database at once all succeed at the latest
+  version. The same test file runs every down migration and back up.
+- T2c.6 + T2c.7: one RESET event (signed `/internal/v1/demo/reset`) carries the sample credentials;
+  the graph engine swaps the demo graph in one Neo4j transaction, and replay reproduces it.
+  `scripts/demo-reset.sh` runs nightly from `.github/workflows/demo-reset.yml` and, because it
+  touches every data service, is also the keep-alive. Daily, not weekly: AuraDB pauses after 72 h.
+- Open: the client-IP header behind Vercel → Render (`CLIENT_IP_HEADER`), decided after the first deploy.
 
 | ID | Task | Done when |
 |---|---|---|
@@ -433,12 +454,12 @@ pricing page before relying on a number.
 
 | Piece | Service (free tier) | Limits that shape the design |
 |---|---|---|
-| Frontend | **Vercel Hobby** | Non-commercial use only; fine for a portfolio. PR preview deploys come free. |
-| ingestion, graph-engine, intelligence | **Render free web services** (Docker) | Sleep after 15 min with no inbound traffic, ~1 min to wake; 750 instance-hours/month shared across the workspace; 512 MB RAM; filesystem wiped on restart. |
+| Frontend | **Vercel Hobby** | Non-commercial use only; fine for a portfolio. PR preview deploys come free. Rewrites to an external origin wait up to 120 s, enough for a Render cold start; APIs send `Cache-Control: no-store` so nothing per-user is cached. |
+| ingestion, graph-engine, intelligence | **Render free web services** (Docker) | Sleep after 15 min with no inbound traffic, ~1 min to wake; 750 instance-hours/month shared across the workspace; 512 MB RAM; filesystem wiped on restart; no private network (services call each other over public HTTPS); SMTP ports blocked. |
 | Postgres (audit log, users, outbox) | **Neon free** | Scales to zero after 5 min idle; 1 GB per project. Not Render Postgres: its free databases are deleted 30 days after creation. |
-| Neo4j | **AuraDB Free** | 200k nodes / 400k relationships, 1 GB; paused after 72 h idle; **no backups**, which is why the audit log + `replay` (T2b.13) is the backup. |
-| RabbitMQ | **CloudAMQP Little Lemur** | ~1M messages/month, 20 connections, 10k queued messages; TLS (`amqps://`). |
-| Redis | **Upstash free** | ~500K commands/month, 256 MB, TLS (`rediss://`). Cache only what pays for itself; no polling loops against Redis. |
+| Neo4j | **AuraDB Free** | 200k nodes / 400k relationships; paused after 72 h idle and **not** resumed by a connection (resume in the console); deleted after 30 days paused. The audit log + `replay` (T2b.13) is the backup. |
+| RabbitMQ | **CloudAMQP Little Lemur** | ~1M messages/month, 20 connections, 10k queued messages; TLS (`amqps://`); instances idle for 2 months are deleted. |
+| Redis | **Upstash free** | ~500K commands/month, 250 MB, TLS (`rediss://`). Cache only what pays for itself; no polling loops against Redis. |
 | LLM | **Groq free tier**, Gemini free tier as fallback | Per-model RPM/TPM/daily limits; 429 when exceeded. |
 | Errors / metrics | **Sentry**, **Grafana Cloud** free tiers | Sampling on; PII scrubbing on. |
 
@@ -472,9 +493,10 @@ pricing page before relying on a number.
 ### 8.5 CI/CD
 
 1. PR: lint + unit tests + Compose integration test; Vercel builds a preview.
-2. Merge to `main`: same checks; on success the workflow calls the Render deploy hooks.
-   Render auto-deploy is switched off so a red build never ships.
-3. Scheduled workflows: nightly demo reset, weekly keep-alive for Aura/Neon, weekly LLM evals.
+2. Merge to `main`: same checks; Render deploys with `autoDeployTrigger: checksPass`, so a red
+   build never ships.
+3. Scheduled workflows: nightly demo reset, which is also the keep-alive for Aura, CloudAMQP and
+   Neon (GitHub disables schedules after 60 days without commits), and weekly LLM evals later.
 4. Rollback: Render "redeploy previous", Vercel "promote previous".
 
 ---
