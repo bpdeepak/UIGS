@@ -57,16 +57,26 @@ type ExpiringCredential struct {
 	ExpirationDate string
 }
 
-// Errors returned by ResolveConflict.
+// Errors returned by ResolveConflict and CheckResolvable.
 var (
 	ErrConflictNotFound = errors.New("conflict not found")
 	ErrNotInConflict    = errors.New("preferred claim is not part of this conflict")
 	ErrAlreadyResolved  = errors.New("conflict already resolved")
+	// ErrClaimsPending means a decision arrived before the events that create its claims.
+	ErrClaimsPending = errors.New("conflict's claims are not in the graph yet")
 )
+
+// ConflictRef identifies a conflict and the two claims it links.
+type ConflictRef struct {
+	ID       string
+	ClaimAID string
+	ClaimBID string
+}
 
 // Store persists the identity graph in Neo4j.
 type Store struct {
 	driver neo4j.DriverWithContext
+	now    func() time.Time
 }
 
 // NewStore connects to Neo4j and verifies the connection.
@@ -79,7 +89,7 @@ func NewStore(ctx context.Context, uri, user, password string) (*Store, error) {
 		_ = driver.Close(ctx)
 		return nil, fmt.Errorf("connecting to neo4j at %s: %w", uri, err)
 	}
-	return &Store{driver: driver}, nil
+	return &Store{driver: driver, now: time.Now}, nil
 }
 
 // Close releases the driver's connections.
@@ -114,7 +124,7 @@ func (s *Store) Apply(ctx context.Context, d Decomposition) (ApplyResult, error)
 	defer session.Close(ctx)
 
 	res, err := session.ExecuteWrite(ctx, func(tx neo4j.ManagedTransaction) (any, error) {
-		return applyTx(ctx, tx, d)
+		return applyTx(ctx, tx, d, s.now())
 	})
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("applying event %s: %w", d.Credential.EventID, err)
@@ -122,7 +132,14 @@ func (s *Store) Apply(ctx context.Context, d Decomposition) (ApplyResult, error)
 	return res.(ApplyResult), nil
 }
 
-func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition) (ApplyResult, error) {
+func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition, now time.Time) (ApplyResult, error) {
+	// Decided from the date, not left to the scheduler's next tick, so a replay
+	// builds the same graph however fast it runs.
+	status := "active"
+	if IsExpired(d.Credential.ExpirationDate, now) {
+		status = "expired"
+	}
+
 	// The SET write-locks the user node, so two events for one user apply one after
 	// the other and each sees the other's claims when looking for conflicts.
 	if _, err := tx.Run(ctx,
@@ -148,15 +165,17 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition) 
 	credRes, err := tx.Run(ctx, `
 		MATCH (u:User {node_id: $user_id})
 		CREATE (c:Credential {
-			node_id: randomUUID(), event_id: $event_id, issuer: $issuer, issuer_name: $issuer_name,
+			node_id: $credential_id, event_id: $event_id, issuer: $issuer, issuer_name: $issuer_name,
 			credential_type: $credential_type, issuance_date: $issuance_date,
 			expiration_date: $expiration_date, source_type: $source_type,
-			issuer_verified: $issuer_verified, status: 'active', created_at: datetime()
+			issuer_verified: $issuer_verified, status: $status, created_at: datetime()
 		})
-		CREATE (c)-[:BELONGS_TO {edge_id: randomUUID(), created_at: datetime()}]->(u)
+		CREATE (c)-[:BELONGS_TO {edge_id: $belongs_edge_id, created_at: datetime()}]->(u)
 		RETURN c.node_id AS node_id`,
 		map[string]any{
 			"user_id":         d.UserID,
+			"credential_id":   CredentialID(d.Credential.EventID),
+			"belongs_edge_id": EdgeID("BELONGS_TO", CredentialID(d.Credential.EventID), d.UserID),
 			"event_id":        d.Credential.EventID,
 			"issuer":          d.Credential.Issuer,
 			"issuer_name":     d.Credential.IssuerName,
@@ -165,6 +184,7 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition) 
 			"expiration_date": d.Credential.ExpirationDate,
 			"source_type":     d.Credential.Source,
 			"issuer_verified": d.Credential.Source == string(models.SourceTypeOIDC),
+			"status":          status,
 		})
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("creating credential: %w", err)
@@ -179,7 +199,11 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition) 
 	claimParams := make([]map[string]any, len(d.Claims))
 	attributes := make([]string, len(d.Claims))
 	for i, c := range d.Claims {
-		claimParams[i] = map[string]any{"attribute": c.Attribute, "value": c.Value}
+		claimID := ClaimID(d.Credential.EventID, c.Attribute)
+		claimParams[i] = map[string]any{
+			"node_id": claimID, "edge_id": EdgeID("SUPPORTS", credID, claimID),
+			"attribute": c.Attribute, "value": c.Value,
+		}
 		attributes[i] = c.Attribute
 	}
 
@@ -187,12 +211,12 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition) 
 		MATCH (c:Credential {node_id: $credential_id})
 		UNWIND $claims AS claim
 		CREATE (cl:Claim {
-			node_id: randomUUID(), attribute: claim.attribute, value: claim.value,
-			confidence: 1.0, status: 'active', created_at: datetime()
+			node_id: claim.node_id, attribute: claim.attribute, value: claim.value,
+			confidence: 1.0, status: $status, created_at: datetime()
 		})
-		CREATE (c)-[:SUPPORTS {edge_id: randomUUID(), created_at: datetime()}]->(cl)
+		CREATE (c)-[:SUPPORTS {edge_id: claim.edge_id, created_at: datetime()}]->(cl)
 		RETURN cl.node_id AS node_id, cl.attribute AS attribute, cl.value AS value`,
-		map[string]any{"credential_id": credID, "claims": claimParams})
+		map[string]any{"credential_id": credID, "claims": claimParams, "status": status})
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("creating claims: %w", err)
 	}
@@ -201,31 +225,39 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition) 
 		return ApplyResult{}, err
 	}
 
-	// Expired claims no longer count as evidence, so they raise no new conflicts.
+	// Expired claims are no longer evidence, so they neither raise nor receive new conflicts.
+	if status == "expired" {
+		return ApplyResult{CredentialID: credID, Claims: len(newClaims)}, nil
+	}
 	same, err := tx.Run(ctx, `
-		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(:Credential)-[:SUPPORTS]->(c:Claim)
-		WHERE c.attribute IN $attributes AND coalesce(c.status, 'active') <> 'expired'
-		RETURN c.node_id AS node_id, c.attribute AS attribute, c.value AS value`,
+		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(cr:Credential)-[:SUPPORTS]->(c:Claim)
+		WHERE c.attribute IN $attributes
+		RETURN c.node_id AS node_id, c.attribute AS attribute, c.value AS value,
+		       coalesce(c.status, 'active') AS status, coalesce(cr.expiration_date, '') AS expiration_date`,
 		map[string]any{"user_id": d.UserID, "attributes": attributes})
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("loading claims with matching attributes: %w", err)
 	}
-	existingClaims, err := collectClaims(ctx, same)
+	evidence, err := collectEvidence(ctx, same)
 	if err != nil {
 		return ApplyResult{}, err
 	}
+	existingClaims := activeEvidence(evidence, now)
 
 	pairs := FindConflicts(newClaims, existingClaims)
 	if len(pairs) > 0 {
 		pairParams := make([]map[string]any, len(pairs))
 		for i, p := range pairs {
-			pairParams[i] = map[string]any{"new_id": p.NewID, "existing_id": p.ExistingID, "attribute": p.Attribute}
+			pairParams[i] = map[string]any{
+				"edge_id": ConflictID(p.NewID, p.ExistingID),
+				"new_id":  p.NewID, "existing_id": p.ExistingID, "attribute": p.Attribute,
+			}
 		}
 		if _, err := tx.Run(ctx, `
 			UNWIND $pairs AS p
 			MATCH (a:Claim {node_id: p.new_id}), (b:Claim {node_id: p.existing_id})
 			CREATE (a)-[:CONTRADICTS {
-				edge_id: randomUUID(), attribute: p.attribute, confidence: 1.0,
+				edge_id: p.edge_id, attribute: p.attribute, confidence: 1.0,
 				resolved: false, created_at: datetime()
 			}]->(b)`,
 			map[string]any{"pairs": pairParams}); err != nil {
@@ -234,6 +266,22 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition) 
 	}
 
 	return ApplyResult{CredentialID: credID, Claims: len(newClaims), Conflicts: len(pairs)}, nil
+}
+
+func collectEvidence(ctx context.Context, result neo4j.ResultWithContext) ([]evidenceClaim, error) {
+	var rows []evidenceClaim
+	for result.Next(ctx) {
+		m := result.Record().AsMap()
+		rows = append(rows, evidenceClaim{
+			StoredClaim:    StoredClaim{NodeID: asString(m["node_id"]), Attribute: asString(m["attribute"]), Value: asString(m["value"])},
+			Status:         asString(m["status"]),
+			ExpirationDate: asString(m["expiration_date"]),
+		})
+	}
+	if err := result.Err(); err != nil {
+		return nil, fmt.Errorf("reading claim rows: %w", err)
+	}
+	return rows, nil
 }
 
 func collectClaims(ctx context.Context, result neo4j.ResultWithContext) ([]StoredClaim, error) {
@@ -426,6 +474,62 @@ func resolveTx(ctx context.Context, tx neo4j.ManagedTransaction, userID, conflic
 		SET r.resolved = true, r.preferred_claim_id = $preferred, r.resolved_at = datetime()`,
 		map[string]any{"element_id": m["element_id"], "preferred": preferred})
 	return err
+}
+
+// CheckResolvable reports whether the user may resolve the conflict in favour of
+// preferred, without changing anything.
+func (s *Store) CheckResolvable(ctx context.Context, userID, conflictID, preferred string) (ConflictRef, error) {
+	res, err := neo4j.ExecuteQuery(ctx, s.driver, `
+		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(:Credential)-[:SUPPORTS]->(a:Claim)-[r:CONTRADICTS]->(b:Claim)
+		WHERE r.edge_id = $conflict_id OR elementId(r) = $conflict_id
+		RETURN DISTINCT coalesce(r.edge_id, elementId(r)) AS id, a.node_id AS a_id, b.node_id AS b_id,
+		       coalesce(r.resolved, false) AS resolved`,
+		map[string]any{"user_id": userID, "conflict_id": conflictID}, neo4j.EagerResultTransformer)
+	if err != nil {
+		return ConflictRef{}, fmt.Errorf("checking conflict %s: %w", conflictID, err)
+	}
+	if len(res.Records) == 0 {
+		return ConflictRef{}, ErrConflictNotFound
+	}
+	m := res.Records[0].AsMap()
+	ref := ConflictRef{ID: asString(m["id"]), ClaimAID: asString(m["a_id"]), ClaimBID: asString(m["b_id"])}
+	if preferred != ref.ClaimAID && preferred != ref.ClaimBID {
+		return ConflictRef{}, ErrNotInConflict
+	}
+	if m["resolved"] == true {
+		return ConflictRef{}, ErrAlreadyResolved
+	}
+	return ref, nil
+}
+
+// ApplyDecision applies a recorded decision idempotently. changed is false when
+// the conflict was already resolved, or no longer exists although its claims do
+// (for example a claim expired before a rebuild, so the conflict never re-formed).
+func (s *Store) ApplyDecision(ctx context.Context, userID string, d models.Decision) (bool, error) {
+	err := s.ResolveConflict(ctx, userID, d.ConflictID, d.PreferredClaimID)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, ErrAlreadyResolved):
+		return false, nil
+	case errors.Is(err, ErrNotInConflict):
+		return false, fmt.Errorf("%w: %v", ErrInvalidEvent, err)
+	case !errors.Is(err, ErrConflictNotFound):
+		return false, err
+	}
+	res, err := neo4j.ExecuteQuery(ctx, s.driver, `
+		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(:Credential)-[:SUPPORTS]->(c:Claim)
+		WHERE c.node_id IN [$a, $b]
+		RETURN count(DISTINCT c) AS n`,
+		map[string]any{"user_id": userID, "a": d.ClaimAID, "b": d.ClaimBID}, neo4j.EagerResultTransformer)
+	if err != nil {
+		return false, fmt.Errorf("checking claims of conflict %s: %w", d.ConflictID, err)
+	}
+	if n, _ := res.Records[0].Get("n"); n != int64(2) {
+		return false, ErrClaimsPending
+	}
+	// Both claims exist but never conflicted (e.g. one expired before replay): nothing to resolve.
+	return false, nil
 }
 
 // ExpireCredential marks a credential and its claims expired. It returns false

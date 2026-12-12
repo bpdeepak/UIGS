@@ -21,10 +21,12 @@ type Config struct {
 	RabbitMQURL string
 	RedisURL    string // optional: without it, rate limits and idempotency keys are off
 
-	JWTSecret    string
-	AccessTTL    time.Duration
-	RefreshTTL   time.Duration
-	CookieSecure bool
+	JWTSecret string
+	// InternalSecret signs calls between our services; must match the graph engine's.
+	InternalSecret string
+	AccessTTL      time.Duration
+	RefreshTTL     time.Duration
+	CookieSecure   bool
 	// AllowAnonymous treats requests without a token as the demo user. Local
 	// development only, until the dashboard has a login page.
 	AllowAnonymous bool
@@ -69,6 +71,7 @@ func Load() (Config, error) {
 		RabbitMQURL:        envx.String("RABBITMQ_URL", "amqp://uigs_rabbit:rabbit_password_2024@localhost:5672/"),
 		RedisURL:           envx.String("REDIS_URL", ""),
 		JWTSecret:          envx.String("JWT_SECRET", "dev_only_jwt_secret_change_me_0123456789"),
+		InternalSecret:     envx.String("INTERNAL_HMAC_SECRET", "dev_only_internal_secret_change_me_0123456789"),
 		AccessTTL:          15 * time.Minute,
 		RefreshTTL:         30 * 24 * time.Hour,
 		CookieSecure:       cookieSecure,
@@ -95,7 +98,7 @@ func (c Config) validate() error {
 		urls["REDIS_URL"] = c.RedisURL
 	}
 	var errs []error
-	if err := envx.ValidateProduction(c.AppEnv, map[string]string{"JWT_SECRET": c.JWTSecret}, urls); err != nil {
+	if err := envx.ValidateProduction(c.AppEnv, map[string]string{"JWT_SECRET": c.JWTSecret, "INTERNAL_HMAC_SECRET": c.InternalSecret}, urls); err != nil {
 		errs = append(errs, err)
 	}
 	if c.AllowAnonymous {

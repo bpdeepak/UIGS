@@ -22,7 +22,10 @@ type Config struct {
 	RabbitMQURL   string
 	RedisURL      string // optional: without it the graph cache and expiry scheduler are off
 
-	JWTSecret         string // must match ingestion's, which issues the tokens
+	JWTSecret string // must match ingestion's, which issues the tokens
+	// IngestionURL is where decisions are recorded; empty (local only) keeps them in Neo4j alone.
+	IngestionURL      string
+	InternalSecret    string // signs calls to ingestion; must match ingestion's
 	AllowAnonymous    bool
 	AllowedOrigins    []string
 	PlaygroundEnabled bool
@@ -55,6 +58,8 @@ func Load() (Config, error) {
 		RabbitMQURL:       envx.String("RABBITMQ_URL", "amqp://uigs_rabbit:rabbit_password_2024@localhost:5672/"),
 		RedisURL:          envx.String("REDIS_URL", ""),
 		JWTSecret:         envx.String("JWT_SECRET", "dev_only_jwt_secret_change_me_0123456789"),
+		IngestionURL:      envx.String("INGESTION_INTERNAL_URL", ""),
+		InternalSecret:    envx.String("INTERNAL_HMAC_SECRET", "dev_only_internal_secret_change_me_0123456789"),
 		AllowAnonymous:    anonymous,
 		AllowedOrigins:    splitList(envx.String("CORS_ALLOWED_ORIGINS", envx.String("FRONTEND_URL", "http://localhost:3000"))),
 		PlaygroundEnabled: playground,
@@ -68,12 +73,12 @@ func (c Config) validate() error {
 	if c.AppEnv != envx.Production {
 		return nil
 	}
-	urls := map[string]string{"NEO4J_URI": c.Neo4jURI, "RABBITMQ_URL": c.RabbitMQURL}
+	urls := map[string]string{"NEO4J_URI": c.Neo4jURI, "RABBITMQ_URL": c.RabbitMQURL, "INGESTION_INTERNAL_URL": c.IngestionURL}
 	if c.RedisURL != "" {
 		urls["REDIS_URL"] = c.RedisURL
 	}
 	var errs []error
-	if err := envx.ValidateProduction(c.AppEnv, map[string]string{"JWT_SECRET": c.JWTSecret}, urls); err != nil {
+	if err := envx.ValidateProduction(c.AppEnv, map[string]string{"JWT_SECRET": c.JWTSecret, "INTERNAL_HMAC_SECRET": c.InternalSecret}, urls); err != nil {
 		errs = append(errs, err)
 	}
 	if c.ManualProcessing {

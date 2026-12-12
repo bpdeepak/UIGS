@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uigs/graph-engine/internal/decisions"
 	"github.com/uigs/graph-engine/internal/gql"
 	"github.com/uigs/graph-engine/internal/graph"
 	"github.com/uigs/pkg/auth"
+	"github.com/uigs/pkg/models"
 )
 
 // Query strings copied verbatim from services/frontend/src/lib/graphql-client.ts.
@@ -56,6 +58,7 @@ type fakeStore struct {
 	nodeLookup  [2]string
 	resolved    [3]string
 	resolveErr  error
+	checkErr    error
 }
 
 func (f *fakeStore) Ping(context.Context) error { return f.pingErr }
@@ -79,6 +82,25 @@ func (f *fakeStore) NodeByID(_ context.Context, userID, nodeID string) (*graph.N
 func (f *fakeStore) Conflicts(_ context.Context, userID string) ([]graph.Conflict, error) {
 	f.conflictFor = userID
 	return []graph.Conflict{{ID: "x1", Attribute: "dob", ClaimAID: "a", ClaimAValue: "1990", ClaimBID: "b", ClaimBValue: "1991"}}, nil
+}
+
+func (f *fakeStore) CheckResolvable(_ context.Context, userID, id, preferred string) (graph.ConflictRef, error) {
+	if f.checkErr != nil {
+		return graph.ConflictRef{}, f.checkErr
+	}
+	// The canonical id differs from the requested one, as for legacy element ids.
+	return graph.ConflictRef{ID: "canonical-" + id, ClaimAID: "a", ClaimBID: "b"}, nil
+}
+
+type fakeRecorder struct {
+	err      error
+	userID   string
+	recorded *models.Decision
+}
+
+func (f *fakeRecorder) Record(_ context.Context, userID string, d models.Decision) error {
+	f.userID, f.recorded = userID, &d
+	return f.err
 }
 
 func (f *fakeStore) ResolveConflict(_ context.Context, userID, id, preferred string) error {
@@ -116,6 +138,11 @@ type testServer struct {
 // newTestServer allows anonymous requests (as anonUser) unless strict is set.
 func newTestServer(t *testing.T, store *fakeStore, queue *fakeQueue, strict bool) testServer {
 	t.Helper()
+	return newTestServerWith(t, &gql.Resolver{Store: store, Queue: queue, Cache: &fakeCache{}, ManualProcessing: true}, strict)
+}
+
+func newTestServerWith(t *testing.T, res *gql.Resolver, strict bool) testServer {
+	t.Helper()
 	tokens, err := auth.NewTokens(testSecret, time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +151,6 @@ func newTestServer(t *testing.T, store *fakeStore, queue *fakeQueue, strict bool
 	if !strict {
 		opts.Auth.AnonymousUserID = anonUser
 	}
-	res := &gql.Resolver{Store: store, Queue: queue, Cache: &fakeCache{}, ManualProcessing: true}
 	srv := httptest.NewServer(NewRouter(res, opts, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	t.Cleanup(srv.Close)
 	return testServer{Server: srv, tokens: tokens}
@@ -238,7 +264,7 @@ func TestFrontendContract_Mutations(t *testing.T) {
 	}
 
 	data = postGraphQL(t, srv.URL, frontendResolve, map[string]any{"conflictId": "x1", "preferredClaimId": "a"})
-	if data["resolveConflict"] != true || store.resolved != [3]string{anonUser, "x1", "a"} {
+	if data["resolveConflict"] != true || store.resolved != [3]string{anonUser, "canonical-x1", "a"} {
 		t.Errorf("resolveConflict = %v, store saw %v", data["resolveConflict"], store.resolved)
 	}
 }
@@ -256,7 +282,7 @@ func TestResolveConflict_Errors(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &fakeStore{resolveErr: tc.storeErr}
+			store := &fakeStore{checkErr: tc.storeErr}
 			srv := newTestServer(t, store, &fakeQueue{connected: true}, false)
 			_, out := doGraphQL(t, srv.URL, "", frontendResolve, map[string]any{"conflictId": "x1", "preferredClaimId": "a"})
 			if tc.wantCode != "" {
@@ -405,5 +431,56 @@ func TestManualProcessing_Guards(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("/process = %d, want 404 when disabled", resp.StatusCode)
+	}
+}
+
+// Without a recorder (plain local run) the Neo4j compare-and-set picks the winner.
+func TestResolveConflict_LostRaceWithoutRecorder(t *testing.T) {
+	store := &fakeStore{resolveErr: graph.ErrAlreadyResolved}
+	srv := newTestServer(t, store, &fakeQueue{connected: true}, false)
+	_, out := doGraphQL(t, srv.URL, "", frontendResolve, map[string]any{"conflictId": "x1", "preferredClaimId": "a"})
+	if got := errorCode(t, out); got != "ALREADY_RESOLVED" {
+		t.Errorf("code = %q, want ALREADY_RESOLVED", got)
+	}
+}
+
+func TestResolveConflict_RecordsDecisionFirst(t *testing.T) {
+	resolve := map[string]any{"conflictId": "x1", "preferredClaimId": "a"}
+	tests := []struct {
+		name         string
+		recordErr    error
+		resolveErr   error
+		wantData     any
+		wantCode     string
+		wantResolved bool
+	}{
+		{"recorded then applied", nil, nil, true, "", true},
+		{"queued copy applied it first", nil, graph.ErrAlreadyResolved, true, "", true},
+		{"neo4j hiccup after recording still succeeds", nil, errors.New("neo4j down"), true, "", true},
+		{"another click won", decisions.ErrAlreadyDecided, nil, nil, "ALREADY_RESOLVED", false},
+		{"ingestion unreachable", errors.New("connection refused"), nil, nil, "INTERNAL_SERVER_ERROR", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{resolveErr: tc.resolveErr}
+			rec := &fakeRecorder{err: tc.recordErr}
+			srv := newTestServerWith(t, &gql.Resolver{Store: store, Queue: &fakeQueue{connected: true}, Cache: &fakeCache{}, Decisions: rec}, false)
+
+			_, out := doGraphQL(t, srv.URL, "", frontendResolve, resolve)
+			if tc.wantCode != "" {
+				if got := errorCode(t, out); got != tc.wantCode {
+					t.Errorf("code = %q, want %q", got, tc.wantCode)
+				}
+			} else if got := out["data"].(map[string]any)["resolveConflict"]; got != tc.wantData {
+				t.Errorf("resolveConflict = %v, want %v (%v)", got, tc.wantData, out["errors"])
+			}
+			want := models.Decision{ConflictID: "canonical-x1", ClaimAID: "a", ClaimBID: "b", PreferredClaimID: "a"}
+			if rec.recorded == nil || *rec.recorded != want || rec.userID != anonUser {
+				t.Errorf("recorded %q %+v, want %+v", rec.userID, rec.recorded, want)
+			}
+			if resolved := store.resolved != [3]string{}; resolved != tc.wantResolved {
+				t.Errorf("neo4j resolve attempted = %v, want %v", resolved, tc.wantResolved)
+			}
+		})
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/uigs/graph-engine/internal/cache"
 	"github.com/uigs/graph-engine/internal/config"
 	"github.com/uigs/graph-engine/internal/consumer"
+	"github.com/uigs/graph-engine/internal/decisions"
 	"github.com/uigs/graph-engine/internal/expiry"
 	"github.com/uigs/graph-engine/internal/gql"
 	"github.com/uigs/graph-engine/internal/graph"
@@ -65,8 +66,17 @@ func run(logger *slog.Logger) error {
 	var (
 		workers  sync.WaitGroup
 		hooks    graph.Hooks
-		resolver = &gql.Resolver{Store: store, ManualProcessing: cfg.ManualProcessing}
+		resolver = &gql.Resolver{Store: store, ManualProcessing: cfg.ManualProcessing, Logger: logger}
 	)
+	if cfg.IngestionURL == "" {
+		logger.Warn("INGESTION_INTERNAL_URL not set: conflict resolutions are kept in Neo4j only and lost on a graph rebuild")
+	} else {
+		recorder, err := decisions.NewClient(cfg.IngestionURL, cfg.InternalSecret)
+		if err != nil {
+			return fmt.Errorf("decision recorder: %w", err)
+		}
+		resolver.Decisions = recorder
+	}
 	if rdb := connectRedis(ctx, cfg.RedisURL, logger); rdb != nil {
 		defer rdb.Close()
 		graphCache := cache.New(rdb, time.Minute, logger)

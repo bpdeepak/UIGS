@@ -13,6 +13,8 @@ func setProdEnv(t *testing.T) {
 	t.Setenv("RABBITMQ_URL", "amqps://u:p@x.cloudamqp.com/v")
 	t.Setenv("REDIS_URL", "rediss://default:p@x.upstash.io:6379")
 	t.Setenv("FRONTEND_URL", "https://uigs.vercel.app")
+	t.Setenv("INGESTION_INTERNAL_URL", "https://uigs-ingestion.onrender.com")
+	t.Setenv("INTERNAL_HMAC_SECRET", "fedcba9876543210fedcba9876543210")
 }
 
 func TestLoad_ProductionHappyPath(t *testing.T) {
@@ -37,6 +39,9 @@ func TestLoad_ProductionRejectsUnsafeSettings(t *testing.T) {
 		{"short jwt secret", "JWT_SECRET", "short"},
 		{"plaintext bolt", "NEO4J_URI", "bolt://abcd.databases.neo4j.io"},
 		{"plaintext redis", "REDIS_URL", "redis://x.upstash.io:6379"},
+		{"no ingestion url", "INGESTION_INTERNAL_URL", ""},
+		{"plaintext ingestion url", "INGESTION_INTERNAL_URL", "http://uigs-ingestion.onrender.com"},
+		{"default internal secret", "INTERNAL_HMAC_SECRET", ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

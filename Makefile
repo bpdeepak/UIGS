@@ -18,6 +18,7 @@ help:
 	@echo "Development:"
 	@echo "  make dev          - Start infrastructure only (for local dev)"
 	@echo "  make test         - Run all tests"
+	@echo "  make test-e2e     - End-to-end checks against the running stack"
 	@echo "  make test-api     - Test API endpoints with curl"
 	@echo "  make seed         - Ingest sample credentials"
 	@echo ""
@@ -83,12 +84,17 @@ dev:
 test: test-go
 	@echo "All tests completed"
 
+# End-to-end checks against the running stack (make up first). Stops and restarts RabbitMQ.
+test-e2e:
+	cd tests/e2e && UIGS_E2E=1 go test -count=1 -v ./...
+
 # Run Go tests
 test-go:
 	@echo "Running Go tests..."
 	cd pkg && go test ./...
 	cd services/ingestion && go test ./...
 	cd services/graph-engine && go test ./...
+	cd tests/e2e && go vet ./...
 
 
 # ============================================================================
@@ -178,6 +184,8 @@ neo4j-clear:
 	@echo "Clearing all Neo4j data..."
 	@docker exec uigs-neo4j cypher-shell -u neo4j -p neo4j_password_2024 \
 		"MATCH (n) DETACH DELETE n;"
+	@# Drop cached graphs too, or the API serves the wiped graph until the cache expires.
+	@docker exec uigs-redis sh -c "redis-cli --scan --pattern 'graph:*' | xargs -r redis-cli DEL" >/dev/null
 	@echo "Done"
 
 # ============================================================================

@@ -4,13 +4,15 @@ A user-centric identity management platform that represents digital identity as 
 
 ## 🏗️ Project Status
 
-**Current Phase:** Phase 2 - Unification ✅
+**Current Phase:** 2c - Deploy on free tiers (see `docs/implementation_plan_v2.md`)
 
 | Phase | Name | Status |
 |-------|------|--------|
 | 1 | Foundation (Infrastructure + Ingestion) | ✅ Complete |
 | 2 | Unification (Graph Engine) | ✅ Complete |
-| 3 | Experience (Frontend Dashboard) | 🔜 Planned |
+| 2b | Go port + hardening (auth, outbox, Redis) | ✅ Complete |
+| 2c | Deploy (Vercel, Render, managed free tiers) | 🔜 Next |
+| 3 | Experience (Frontend Dashboard) | 🟡 Partial |
 | 4 | Intelligence (AI/Privacy Features) | 🔜 Planned |
 
 ## 🚀 Quick Start
@@ -19,22 +21,18 @@ A user-centric identity management platform that represents digital identity as 
 
 - Docker 24.x+
 - Docker Compose 2.x+
-- Go 1.21+ (for local development)
+- Go 1.26+ (for local development and the e2e tests)
 - Git
 
 ### 1. Clone and Configure
 
 ```bash
-# Clone repository
-git clone <repository-url>
-cd Digital-Identity-Fragmentation
-
-# Create environment file
-cp .env.example .env
-
-# Generate JWT secret
-echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env
+git clone https://github.com/bpdeepak/UIGS.git
+cd UIGS
 ```
+
+`docker-compose.yml` has development defaults for every setting, so no `.env` is
+needed locally. To override one (for example `JWT_SECRET`), put it in `.env`.
 
 ### 2. Start Services
 
@@ -54,6 +52,9 @@ curl http://localhost:8081/health
 
 # Test ingestion
 make test-api
+
+# Full end-to-end checks (ingest, conflicts, isolation, broker outage, rebuild)
+make test-e2e
 ```
 
 ## 📁 Project Structure
@@ -77,17 +78,13 @@ make test-api
 │   ├── ingestion/              # Go Ingestion Service ✅
 │   │   ├── cmd/server/         # Entry point
 │   │   └── internal/           # Core packages
-│   ├── graph-engine/           # Python Graph Engine ✅
-│   │   ├── app/                # Core packages
-│   │   └── tests/              # Unit tests (13 passing)
+│   ├── graph-engine/           # Go Graph Engine ✅
+│   │   ├── cmd/server/         # Entry point
+│   │   └── internal/           # graph, consumer, gql, cache, expiry
 │   └── frontend/               # Next.js Dashboard (Phase 3)
 │
-├── infra/
-│   ├── docker/                 # Docker configurations
-│   │   ├── postgres/init.sql   # Database schema
-│   │   ├── neo4j/              # Neo4j config
-│   │   └── rabbitmq/           # RabbitMQ config
-│   └── k8s/                    # Kubernetes manifests
+├── pkg/                        # Shared Go module (auth, models, env, Redis helpers)
+├── tests/e2e/                  # End-to-end tests against the Compose stack
 │
 └── data/
     └── samples/                # Sample VCs for testing
@@ -146,9 +143,14 @@ Postgres is the audit log and Neo4j is a projection of it. Applying an event
 is idempotent on `event_id`, so the graph can always be rebuilt:
 
 ```bash
-make rebuild-graph   # wipe Neo4j, then re-publish every stored event
+make rebuild-graph   # wipe Neo4j and the graph cache, then re-publish every stored event
 make replay          # re-publish only (duplicates are skipped)
 ```
+
+Conflict resolutions survive a rebuild too. Resolving a conflict records a
+`DECISION` event in the audit log (graph-engine calls ingestion's
+`/internal/v1/decisions`, signed with `INTERNAL_HMAC_SECRET`), and node ids are
+derived from event ids, so the replayed decision finds the same conflict.
 
 ### Ingest Credential
 
@@ -222,7 +224,8 @@ make down       # Stop all services
 make logs       # View logs
 make build      # Build images
 make clean      # Remove containers and volumes
-make test       # Run tests
+make test       # Run unit tests
+make test-e2e   # End-to-end tests against the running stack
 make test-api   # Test API with curl
 make seed       # Ingest sample credentials (includes a date-of-birth conflict)
 make login-demo # Print a demo access token for curl
