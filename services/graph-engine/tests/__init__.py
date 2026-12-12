@@ -1,3 +1,0 @@
-"""
-Graph Engine Tests Package
-"""
