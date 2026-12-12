@@ -112,7 +112,7 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("TRUSTED_PROXIES: %w", err)
 	}
 	router.TrustedPlatform = cfg.ClientIPHeader
-	router.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.CORS(cfg.AllowedOrigins))
+	router.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.NoStore(), httpx.CORS(cfg.AllowedOrigins))
 
 	router.GET("/health", handlers.HandleHealth)
 	router.GET("/ready", handlers.HandleReadiness(
