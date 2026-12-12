@@ -42,6 +42,30 @@ func TestRateLimiter(t *testing.T) {
 	}
 }
 
+func TestRateLimiter_SlidingWindow(t *testing.T) {
+	rdb, _ := newClient(t)
+	l := NewRateLimiter(rdb)
+	ctx := context.Background()
+	// Starts 10 s before a minute boundary, where a fixed window would reset the count.
+	clock := time.Date(2026, 1, 1, 10, 0, 50, 0, time.UTC)
+	l.now = func() time.Time { return clock }
+
+	hit := func(want bool, when string) {
+		t.Helper()
+		ok, err := l.Allow(ctx, "k", 3, time.Minute)
+		if err != nil || ok != want {
+			t.Fatalf("%s: allowed=%v err=%v, want %v", when, ok, err, want)
+		}
+	}
+	for range 3 {
+		hit(true, "first three at :50")
+	}
+	clock = clock.Add(20 * time.Second) // 10:01:10, past the boundary
+	hit(false, "20 s later, across the minute boundary")
+	clock = clock.Add(41 * time.Second) // 61 s after the first three
+	hit(true, "once the first hits are a full window old")
+}
+
 func TestIdempotency(t *testing.T) {
 	rdb, _ := newClient(t)
 	idem := NewIdempotency(rdb, time.Hour)
