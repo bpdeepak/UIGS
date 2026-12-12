@@ -83,7 +83,9 @@ GitHub stops scheduled workflows after 60 days without a commit; re-enable it fr
 | `REDIS_URL` | both | `rediss://` (Upstash) |
 | `FRONTEND_URL`, `CORS_ALLOWED_ORIGINS` | both / ingestion | the Vercel site, `https://` |
 | `POSTGRES_URL` | ingestion | Neon direct host (not `-pooler`, whose shared connections break the migration lock), `sslmode=require` |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URL` | ingestion | optional; Google sign-in is off without them |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URL` | ingestion | optional; Google sign-in is off without them. The redirect URL is `https://<vercel site>/auth/oidc/google/callback`, and the Google app's Branding page needs the site's `/privacy` URL before it can be published |
+| `CLIENT_IP_HEADER` | ingestion | `CF-Connecting-IP`: the visitor IP for requests that skip Vercel |
+| `PROXY_SECRET` | ingestion and Vercel | ≥ 32 random characters, identical on both; lets Vercel vouch for the visitor IP |
 | `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` | graph-engine | `neo4j+s://` (AuraDB Free) |
 | `INGESTION_INTERNAL_URL` | graph-engine | ingestion's public `https://` URL (free services have no private network) |
 | `INGESTION_ORIGIN`, `GRAPH_ORIGIN` | Vercel | the two Render URLs; read at build time |
@@ -91,8 +93,19 @@ GitHub stops scheduled workflows after 60 days without a commit; re-enable it fr
 In production a service refuses to start if a secret is a dev default, a URL is not TLS,
 or `ALLOW_ANONYMOUS_DEV` is on.
 
-## Known gap
+## Visitor IPs
 
-Per-IP rate limits need the real client IP. Behind Vercel → Render the TCP peer is a proxy,
-so until `CLIENT_IP_HEADER` is set every visitor shares one bucket. Pick the header after
-the first deploy by checking which one carries the browser's address in ingestion's logs.
+Per-IP rate limits need the visitor's IP, but every request reaches Render from Vercel or from
+Render's own proxy. Vercel overwrites `X-Real-IP` with the visitor's address; Render passes any
+`X-Real-IP` or `X-Forwarded-For` a caller sends straight through, so those can't be believed on
+their own. So the frontend's `src/proxy.ts` forwards the visitor IP in `X-Uigs-Client-Ip` with
+`PROXY_SECRET` beside it, and ingestion believes it only when the secret matches. Requests that go
+straight to the Render URL use `CF-Connecting-IP`, which Render's Cloudflare layer overwrites.
+
+To check after a deploy, call the Render URL directly with forged headers and look at the `ip`
+in ingestion's log line; it must be your own address:
+
+```bash
+curl -X POST -H 'X-Uigs-Client-Ip: 203.0.113.1' -H 'X-Uigs-Proxy-Secret: guess' \
+  -H 'X-Real-IP: 203.0.113.2' https://<ingestion>.onrender.com/api/v1/auth/demo
+```

@@ -277,7 +277,7 @@ holds no database credentials; the graph context it needs is sent with each requ
 | 1 | Foundation | ✅ Done | Go ingestion, Postgres, RabbitMQ, Compose |
 | 2 | Unification | ✅ Done (Python) | Graph model, decomposition, conflicts, GraphQL |
 | **2b** | **Go port + hardening** | ✅ Done | `go.work`, `pkg/`, graph-engine in Go, JWT/OIDC, outbox, migrations, Redis |
-| **2c** | **Deploy the walking skeleton** | Live at https://uigs.vercel.app (client-IP header still open) | Vercel + Render + managed data, CI/CD, demo account (§8) |
+| **2c** | **Deploy the walking skeleton** | ✅ Done, live at https://uigs.vercel.app | Vercel + Render + managed data, CI/CD, demo account (§8) |
 | 3 | Experience | ✅ Done | Login, SSE live updates, conflict CAS UI, masking, activity page, frontend tests |
 | 4 | Intelligence | Planned | XGBoost + SHAP link scorer, LangGraph assistant on Groq, evals |
 | 5 | Product readiness | Planned | Privacy/legal pages, data export/delete, monitoring, quotas, load test (§9) |
@@ -347,7 +347,8 @@ Render, the Demo reset workflow passes on GitHub, and demo sign-in and conflict 
   the graph engine swaps the demo graph in one Neo4j transaction, and replay reproduces it.
   `scripts/demo-reset.sh` runs nightly from `.github/workflows/demo-reset.yml` and, because it
   touches every data service, is also the keep-alive. Daily, not weekly: AuraDB pauses after 72 h.
-- Open: the client-IP header behind Vercel → Render (`CLIENT_IP_HEADER`), decided after the first deploy.
+- Client IPs behind Vercel → Render: the frontend vouches for the visitor IP with `PROXY_SECRET`;
+  direct callers are keyed by `CF-Connecting-IP` (see `docs/deploy.md`).
 
 | ID | Task | Done when |
 |---|---|---|
