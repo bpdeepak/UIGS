@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiFetch, UnauthorizedError } from '@/lib/http';
 
-const GRAPH_QUERIES = [['identity-graph'], ['conflicts']];
+const GRAPH_QUERIES = [['identity-graph'], ['conflicts'], ['activity']];
 /** The server pings every 20 s; a proxy can keep a dead stream looking open, so silence means reconnect. */
 const SILENCE_MS = 45_000;
 

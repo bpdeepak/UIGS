@@ -4,7 +4,8 @@ import { useId } from 'react';
 import { CredentialDocument } from '@/components/document/CredentialDocument';
 import { ConflictThread } from '@/components/document/ConflictThread';
 import { buttonClass } from '@/components/ui/button';
-import { attributeLabel, findClaim, formatDate, formatValue, type Dispute, type IdentityDocument } from '@/lib/identity';
+import { attributeLabel, findClaim, formatDate, formatValue, isPrivate, type Dispute, type IdentityDocument } from '@/lib/identity';
+import { PrivateValue, usePrivacy } from '@/components/privacy/Privacy';
 
 interface ConflictPanelProps {
   dispute: Dispute;
@@ -16,6 +17,7 @@ interface ConflictPanelProps {
 /** Both documents side by side, with the disputed claim marked on each. */
 export function ConflictPanel({ dispute, documents, onKeep, disabled }: ConflictPanelProps) {
   const headingId = useId();
+  const { revealed } = usePrivacy();
   const sides = dispute.sides.map(({ value, choices }) => {
     const claimIds = [...new Set(choices.map((c) => c.claimId))];
     const backers = claimIds.flatMap((id) => findClaim(documents, id)?.document ?? []);
@@ -46,7 +48,7 @@ export function ConflictPanel({ dispute, documents, onKeep, disabled }: Conflict
                 />
               ) : (
                 <p className="rounded-xl bg-surface p-5 font-medium break-words ring-1 ring-line">
-                  {formatValue(side.value)}
+                  <PrivateValue attribute={dispute.attribute} value={side.value} />
                 </p>
               )}
               <button
@@ -54,7 +56,9 @@ export function ConflictPanel({ dispute, documents, onKeep, disabled }: Conflict
                 disabled={disabled}
                 className={buttonClass('secondary', 'md', 'mt-4 w-full min-w-0')}
               >
-                <span className="truncate">Keep {formatValue(side.value)}</span>
+                <span className="truncate">
+                  {isPrivate(dispute.attribute) && !revealed ? 'Keep this value' : `Keep ${formatValue(side.value)}`}
+                </span>
               </button>
               <div className="mt-2 space-y-1 text-center text-xs leading-4 text-ink-3">
                 {side.others.length > 0 && <p>Also stated by {side.others.map((d) => d.issuer).join(', ')}</p>}

@@ -234,6 +234,27 @@ export function formatDate(iso: string | undefined): string {
   return Number.isNaN(date.getTime()) ? iso : dateFormat.format(date);
 }
 
+// Facts that identify or locate a person; hidden until the user asks to see them.
+const PRIVATE = new Set([
+  'dateofbirth', 'birthdate', 'dob', 'placeofbirth', 'birthplace',
+  'documentnumber', 'idnumber', 'passportnumber', 'nationalid', 'nationalidnumber', 'ssn',
+  'socialsecuritynumber', 'taxid', 'licensenumber', 'employeeid', 'studentid', 'memberid',
+  'address', 'streetaddress', 'homeaddress', 'postalcode', 'zipcode', 'phone', 'phonenumber', 'telephone', 'mobile',
+]);
+
+/** Whether a value of this attribute is hidden by default. Nested facts count by any part: address.street is private. */
+export function isPrivate(attribute: string): boolean {
+  return attribute.split('.').some((part) => PRIVATE.has(part.toLowerCase().replace(/[\s_-]/g, '')));
+}
+
+/** Same length for every value, so the mask says nothing about what it hides. */
+export const MASK = '••••••';
+
+/** A value as text, masked if it is private and not revealed. */
+export function displayValue(attribute: string, value: string, revealed: boolean): string {
+  return revealed || !isPrivate(attribute) ? formatValue(value) : MASK;
+}
+
 export function formatValue(value: string): string {
   const day = isoDay(value);
   if (day) return formatDate(day);

@@ -10,7 +10,8 @@ import { WakingNotice } from '@/components/session/WakingNotice';
 import { EmptyState, ErrorState, Loading } from '@/components/ui/PageState';
 import { buttonClass } from '@/components/ui/button';
 import { useGraph } from '@/hooks/useGraph';
-import { attributeLabel, formatValue, type Dispute } from '@/lib/identity';
+import { attributeLabel, displayValue, type Dispute } from '@/lib/identity';
+import { usePrivacy } from '@/components/privacy/Privacy';
 
 export function DashboardView() {
   const { graph, documents, conflicts, disputes, facts, isLoading, isFetching, error, refetch } = useGraph();
@@ -112,6 +113,7 @@ function Figure({ label, value, note, alert }: { label: string; value: number; n
 
 function ConflictNotice({ disputes }: { disputes: Dispute[] }) {
   const [first] = disputes;
+  const { revealed } = usePrivacy();
   const attributes = new Set(disputes.map((d) => d.attribute)).size;
   return (
     <Link
@@ -126,7 +128,7 @@ function ConflictNotice({ disputes }: { disputes: Dispute[] }) {
         </span>
         <span className="mt-0.5 block break-words text-ink-2">
           {attributes === 1
-            ? `${formatValue(first.sides[0].value)} or ${formatValue(first.sides[1].value)}`
+            ? first.sides.map((s) => displayValue(first.attribute, s.value, revealed)).join(' or ')
             : [...new Set(disputes.map((d) => attributeLabel(d.attribute)))].join(', ')}
         </span>
       </span>

@@ -3,7 +3,8 @@
 import { useEffect, useRef } from 'react';
 import cytoscape, { type Core, type ElementDefinition } from 'cytoscape';
 import { Maximize, Minus, Plus } from 'lucide-react';
-import { attributeLabel, formatValue, type IdentityDocument } from '@/lib/identity';
+import { attributeLabel, displayValue, type IdentityDocument } from '@/lib/identity';
+import { usePrivacy } from '@/components/privacy/Privacy';
 import type { Conflict, IdentityGraph } from '@/types/graph';
 import { radialLayout } from './layout';
 
@@ -22,6 +23,7 @@ interface GraphCanvasProps {
 const FIT_PADDING = 32;
 
 export function GraphCanvas({ graph, documents, conflicts, selectedId, onSelect, compact = false, zoomable = true }: GraphCanvasProps) {
+  const { revealed } = usePrivacy();
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   const onSelectRef = useRef(onSelect);
@@ -70,7 +72,7 @@ export function GraphCanvas({ graph, documents, conflicts, selectedId, onSelect,
       const before = cy.elements().boundingBox().w;
       cy.batch(() => {
         cy.elements().remove();
-        cy.add(toElements(graph, documents, conflicts, compact));
+        cy.add(toElements(graph, documents, conflicts, compact, revealed));
       });
       if (Math.abs(cy.elements().boundingBox().w - before) > 1) cy.fit(undefined, FIT_PADDING);
       highlight(cy, selectedId);
@@ -80,7 +82,7 @@ export function GraphCanvas({ graph, documents, conflicts, selectedId, onSelect,
     };
     // Selection has its own effect: rebuilding the graph for it would flicker.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graph, documents, conflicts, compact, zoomable]);
+  }, [graph, documents, conflicts, compact, zoomable, revealed]);
 
   useEffect(() => {
     if (cyRef.current) highlight(cyRef.current, selectedId);
@@ -136,6 +138,7 @@ function toElements(
   documents: IdentityDocument[],
   conflicts: Conflict[],
   compact: boolean,
+  revealed: boolean,
 ): ElementDefinition[] {
   const layout = radialLayout(documents, compact ? 'compact' : 'full');
   const user = graph.nodes.find((n) => n.nodeType === 'User');
@@ -162,7 +165,7 @@ function toElements(
       elements.push({
         data: {
           id: claim.id,
-          label: compact ? '' : `${attributeLabel(claim.attribute)}\n${shorten(formatValue(claim.value), 28)}`,
+          label: compact ? '' : `${attributeLabel(claim.attribute)}\n${shorten(displayValue(claim.attribute, claim.value, revealed), 28)}`,
           ink: doc.ink,
         },
         position: { x: place.x, y: place.y },

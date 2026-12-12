@@ -4,7 +4,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FilePlus2, GitCompareArrows, LayoutDashboard, LogOut, Menu, Network, X } from 'lucide-react';
+import { Eye, EyeOff, FilePlus2, GitCompareArrows, History, LayoutDashboard, LogOut, Menu, Network, X } from 'lucide-react';
+import { usePrivacy } from '@/components/privacy/Privacy';
 import clsx from 'clsx';
 import { fetchMe, signOut } from '@/lib/api-client';
 import { useGraph } from '@/hooks/useGraph';
@@ -15,6 +16,7 @@ const navItems = [
   { href: '/dashboard/graph', label: 'Identity graph', icon: Network },
   { href: '/dashboard/conflicts', label: 'Conflicts', icon: GitCompareArrows },
   { href: '/dashboard/upload', label: 'Add credential', icon: FilePlus2 },
+  { href: '/dashboard/activity', label: 'Activity', icon: History },
 ];
 
 export function Sidebar() {
@@ -24,6 +26,8 @@ export function Sidebar() {
   const [signOutFailed, setSignOutFailed] = useState(false);
   const me = useQuery({ queryKey: ['me'], queryFn: fetchMe, staleTime: Infinity });
   const MenuIcon = open ? X : Menu;
+  const { revealed, setRevealed } = usePrivacy();
+  const PrivacyIcon = revealed ? EyeOff : Eye;
 
   return (
     <aside className="z-20 flex shrink-0 flex-col border-line bg-canvas max-md:border-b md:sticky md:top-0 md:h-screen md:w-60 md:border-r">
@@ -73,6 +77,14 @@ export function Sidebar() {
         </nav>
 
         <div className="mt-auto p-3 max-md:mt-3 max-md:border-t max-md:border-line">
+          <button
+            onClick={() => setRevealed(!revealed)}
+            aria-pressed={revealed}
+            className="mb-2 flex h-9 w-full items-center gap-2.5 rounded-lg px-2 text-sm text-ink-2 transition-colors duration-150 hover:bg-raised hover:text-ink"
+          >
+            <PrivacyIcon aria-hidden size={18} strokeWidth={1.5} className="text-ink-3" />
+            {revealed ? 'Hide private details' : 'Show private details'}
+          </button>
           {me.data && (
             <div className="px-2 pb-2">
               <p className="truncate text-sm leading-5">{me.data.display_name || me.data.email || 'Signed in'}</p>

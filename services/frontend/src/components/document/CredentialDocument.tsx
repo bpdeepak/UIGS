@@ -1,5 +1,6 @@
 import clsx from 'clsx';
-import { attributeLabel, formatDate, formatValue, type IdentityDocument } from '@/lib/identity';
+import { attributeLabel, formatDate, isPrivate, type IdentityDocument } from '@/lib/identity';
+import { PrivateValue } from '@/components/privacy/Privacy';
 import { ROSETTES, WAVES } from './security-print';
 
 interface CredentialDocumentProps {
@@ -64,8 +65,8 @@ export function CredentialDocument({ document, disputedClaimId, maxClaims, class
                 <dt className={clsx('text-xs leading-4', disputed ? 'text-stamp' : 'text-ink-3')}>
                   {attributeLabel(claim.attribute)}
                 </dt>
-                <dd className="truncate text-sm leading-5 font-medium" title={claim.value}>
-                  {formatValue(claim.value)}
+                <dd className="truncate text-sm leading-5 font-medium" title={isPrivate(claim.attribute) ? undefined : claim.value}>
+                  <PrivateValue attribute={claim.attribute} value={claim.value} />
                 </dd>
               </div>
             );

@@ -57,3 +57,15 @@ export function fetchMe(): Promise<Me> {
 export function wakeGraphEngine(): void {
   fetch('/api/graph/health').catch(() => undefined);
 }
+
+export interface AuditEvent {
+  event_id: string;
+  source_type: 'VC' | 'OIDC' | 'MANUAL' | 'DECISION' | 'RESET';
+  raw_payload: unknown;
+  created_at: string;
+}
+
+/** The newest 100 entries of the caller's audit log. */
+export async function fetchActivity(): Promise<AuditEvent[]> {
+  return (await getJSON<{ events: AuditEvent[] }>('/api/v1/events')).events;
+}

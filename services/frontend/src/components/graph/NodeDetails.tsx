@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { X } from 'lucide-react';
 import { CredentialDocument } from '@/components/document/CredentialDocument';
 import { buttonClass } from '@/components/ui/button';
-import { attributeLabel, findClaim, formatValue, normalizeValue, type Fact, type IdentityDocument } from '@/lib/identity';
+import { PrivateValue } from '@/components/privacy/Privacy';
+import { attributeLabel, findClaim, normalizeValue, type Fact, type IdentityDocument } from '@/lib/identity';
 import type { GraphNode } from '@/types/graph';
 
 interface NodeDetailsProps {
@@ -81,7 +82,9 @@ function ClaimDetails({ attribute, value, document, fact }: ClaimDetailsProps) {
     <div className="space-y-4 text-sm leading-5">
       <div>
         <p className="text-xs leading-4 text-ink-3">{attributeLabel(attribute)}</p>
-        <p className="mt-1 text-lg leading-6 font-medium break-words">{formatValue(value)}</p>
+        <p className="mt-1 text-lg leading-6 font-medium break-words">
+          <PrivateValue attribute={attribute} value={value} />
+        </p>
       </div>
       <div>
         <p className="text-xs leading-4 text-ink-3">Stated by</p>
@@ -98,7 +101,7 @@ function ClaimDetails({ attribute, value, document, fact }: ClaimDetailsProps) {
           <p className="text-xs leading-4 text-ink-3">Other values</p>
           {others.map((o) => (
             <p key={o.value} className="mt-1 break-words">
-              {formatValue(o.value)}
+              <PrivateValue attribute={attribute} value={o.value} />
               <span className="block text-xs leading-4 text-ink-3">{o.documents.map((d) => d.issuer).join(', ')}</span>
             </p>
           ))}

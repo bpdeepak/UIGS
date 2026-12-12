@@ -503,3 +503,24 @@ func TestLogin_PerEmailLimitSurvivesIPRotation(t *testing.T) {
 		t.Errorf("6th attempt from a new IP = %d, want 429", w.Code)
 	}
 }
+
+func TestGetEvents_PayloadIsJSON(t *testing.T) {
+	h := newHarness(t, 30)
+	authz := h.bearer(t, "u")
+	if w := h.do(http.MethodPost, "/ingest", authz, sampleVC(), nil, nil); w.Code != http.StatusCreated {
+		t.Fatalf("ingest: %d %s", w.Code, w.Body)
+	}
+	h.router.GET("/events", auth.Require(h.tokens, auth.Options{}), NewIngestHandler(h.events, h.kicker, nil, nil, IngestLimits{}, quiet()).HandleGetUserEvents)
+	w := h.do(http.MethodGet, "/events", authz, nil, nil, nil)
+	var body struct {
+		Events []struct {
+			RawPayload map[string]any `json:"raw_payload"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || len(body.Events) != 1 {
+		t.Fatalf("events = %s (%v)", w.Body, err)
+	}
+	if body.Events[0].RawPayload["issuer"] != "did:example:university" {
+		t.Errorf("raw_payload = %v, want the credential as JSON", body.Events[0].RawPayload)
+	}
+}

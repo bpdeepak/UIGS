@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import clsx from 'clsx';
-import { attributeLabel, formatValue, type Fact, type IdentityDocument } from '@/lib/identity';
+import { PrivateValue } from '@/components/privacy/Privacy';
+import { attributeLabel, type Fact, type IdentityDocument } from '@/lib/identity';
 
 const STATE_LABEL = {
   agreed: null,
@@ -55,7 +56,7 @@ export function FactTable({ facts, linkDisputes = true }: FactTableProps) {
                   fact.state === 'settled' && !value.kept && 'text-ink-3',
                 )}
               >
-                {formatValue(value.value)}
+                <PrivateValue attribute={fact.attribute} value={value.value} />
                 {value.kept && <span className="ml-2 text-xs font-normal text-accent">Kept</span>}
               </td>
               <td
