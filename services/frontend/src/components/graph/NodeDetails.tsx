@@ -1,80 +1,114 @@
 'use client';
 
+import Link from 'next/link';
 import { X } from 'lucide-react';
+import { CredentialDocument } from '@/components/document/CredentialDocument';
+import { buttonClass } from '@/components/ui/button';
+import { attributeLabel, findClaim, formatValue, normalizeValue, type Fact, type IdentityDocument } from '@/lib/identity';
 import type { GraphNode } from '@/types/graph';
 
 interface NodeDetailsProps {
   node: GraphNode;
+  documents: IdentityDocument[];
+  facts: Fact[];
   onClose: () => void;
 }
 
-export function NodeDetails({ node, onClose }: NodeDetailsProps) {
+export function NodeDetails({ node, documents, facts, onClose }: NodeDetailsProps) {
+  const document = documents.find((d) => d.id === node.nodeId);
+  const found = findClaim(documents, node.nodeId);
+
   return (
-    <div className="bg-white rounded-lg shadow-lg p-4 min-w-80">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-gray-900">
-          {node.nodeType}
-        </h3>
+    <section aria-label="Selected item" className="enter min-h-0 overflow-y-auto rounded-xl bg-surface p-4 shadow-sheet ring-1 ring-line">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="text-sm font-medium">{document ? 'Credential' : found ? 'Claim' : 'You'}</h2>
         <button
           onClick={onClose}
-          className="p-1 text-gray-400 hover:text-gray-600 transition-colors"
+          aria-label="Close details"
+          className="-mr-1 grid size-8 place-items-center rounded-lg text-ink-3 transition-colors duration-150 hover:bg-raised hover:text-ink"
         >
-          <X size={20} />
+          <X size={16} strokeWidth={1.5} />
         </button>
       </div>
 
-      <div className="space-y-3">
-        <div>
-          <p className="text-xs text-gray-500 uppercase tracking-wide">Node ID</p>
-          <p className="text-sm font-mono text-gray-700 break-all">{node.nodeId}</p>
-        </div>
+      {document && <CredentialDocument document={document} className="rounded-lg shadow-none" />}
+      {found && (
+        <ClaimDetails
+          attribute={found.claim.attribute}
+          value={found.claim.value}
+          document={found.document}
+          fact={facts.find((f) => f.attribute === found.claim.attribute)}
+        />
+      )}
+      {!document && !found && (
+        <p className="text-sm leading-5 text-ink-2">
+          {documents.length} credentials describe you, with {facts.length} different facts between them.
+        </p>
+      )}
 
-        <div>
-          <p className="text-xs text-gray-500 uppercase tracking-wide">Type</p>
-          <span className={`inline-block px-2 py-1 text-xs font-medium rounded ${getTypeBadgeColor(node.nodeType)}`}>
-            {node.nodeType}
-          </span>
-        </div>
-
-        {Object.entries(node.properties).map(([key, value]) => (
-          <div key={key}>
-            <p className="text-xs text-gray-500 uppercase tracking-wide">{formatKey(key)}</p>
-            <p className="text-sm text-gray-700 break-words">
-              {formatValue(value)}
-            </p>
-          </div>
-        ))}
-
-        {node.createdAt && (
-          <div>
-            <p className="text-xs text-gray-500 uppercase tracking-wide">Created At</p>
-            <p className="text-sm text-gray-700">
-              {new Date(node.createdAt).toLocaleString()}
-            </p>
-          </div>
-        )}
-      </div>
-    </div>
+      <details className="mt-4 border-t border-line pt-3 text-xs leading-4 text-ink-3">
+        <summary className="cursor-pointer rounded-sm">Technical details</summary>
+        <dl className="mt-3 space-y-2">
+          {Object.entries({ node_id: node.nodeId, ...node.properties })
+            .filter(([, value]) => value !== '' && value !== null)
+            .map(([key, value]) => (
+              <div key={key}>
+                <dt>{attributeLabel(key)}</dt>
+                <dd className="font-mono break-all text-ink-2">
+                  {typeof value === 'object' ? JSON.stringify(value) : String(value)}
+                </dd>
+              </div>
+            ))}
+        </dl>
+      </details>
+    </section>
   );
 }
 
-function getTypeBadgeColor(type: string): string {
-  const colors: Record<string, string> = {
-    User: 'bg-indigo-100 text-indigo-800',
-    Fragment: 'bg-blue-100 text-blue-800',
-    Credential: 'bg-purple-100 text-purple-800',
-    Claim: 'bg-green-100 text-green-800',
-    Context: 'bg-amber-100 text-amber-800',
-  };
-  return colors[type] || 'bg-gray-100 text-gray-800';
+interface ClaimDetailsProps {
+  attribute: string;
+  value: string;
+  document: IdentityDocument;
+  fact: Fact | undefined;
 }
 
-function formatKey(key: string): string {
-  return key.replace(/_/g, ' ').replace(/([A-Z])/g, ' $1').trim();
-}
+function ClaimDetails({ attribute, value, document, fact }: ClaimDetailsProps) {
+  const same = (v: string) => normalizeValue(v) === normalizeValue(value);
+  const agreeing = fact?.values.find((v) => same(v.value))?.documents.filter((d) => d.id !== document.id) ?? [];
+  const others = fact?.values.filter((v) => !same(v.value)) ?? [];
 
-function formatValue(value: unknown): string {
-  if (value === null || value === undefined) return '-';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
+  return (
+    <div className="space-y-4 text-sm leading-5">
+      <div>
+        <p className="text-xs leading-4 text-ink-3">{attributeLabel(attribute)}</p>
+        <p className="mt-1 text-lg leading-6 font-medium break-words">{formatValue(value)}</p>
+      </div>
+      <div>
+        <p className="text-xs leading-4 text-ink-3">Stated by</p>
+        <p className="mt-1">
+          {document.issuer}
+          {document.expired && <span className="text-ink-3"> (expired)</span>}
+        </p>
+        {agreeing.map((d) => (
+          <p key={d.id}>{d.issuer}</p>
+        ))}
+      </div>
+      {others.length > 0 && (
+        <div>
+          <p className="text-xs leading-4 text-ink-3">Other values</p>
+          {others.map((o) => (
+            <p key={o.value} className="mt-1 break-words">
+              {formatValue(o.value)}
+              <span className="block text-xs leading-4 text-ink-3">{o.documents.map((d) => d.issuer).join(', ')}</span>
+            </p>
+          ))}
+        </div>
+      )}
+      {fact?.state === 'disputed' && (
+        <Link href="/dashboard/conflicts" className={buttonClass('secondary', 'sm', 'w-full')}>
+          Review conflict
+        </Link>
+      )}
+    </div>
+  );
 }

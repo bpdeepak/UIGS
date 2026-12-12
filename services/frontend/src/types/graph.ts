@@ -19,6 +19,8 @@ export interface GraphEdge {
   sourceId: string;
   targetId: string;
   confidence: number;
+  /** On a settled CONTRADICTS edge, the claim the user kept. */
+  preferredClaimId?: string | null;
 }
 
 export interface IdentityGraph {

@@ -1,14 +1,32 @@
 'use client';
 
+import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { gqlRequest, GET_IDENTITY_GRAPH, GET_CONFLICTS, RESOLVE_CONFLICT } from '@/lib/graphql-client';
 import { ApiError } from '@/lib/http';
+import { toDisputes, toDocuments, toFacts } from '@/lib/identity';
 import type { IdentityGraph, Conflict } from '@/types/graph';
 
-interface ResolveArgs {
+interface Choice {
   conflictId: string;
-  preferredClaimId: string;
+  claimId: string;
 }
+
+/** False if someone (another tab, another click) got there first: the refetch shows their choice. */
+async function resolveOne({ conflictId, claimId }: Choice): Promise<boolean> {
+  try {
+    const data = await gqlRequest<{ resolveConflict: boolean }>(RESOLVE_CONFLICT, {
+      conflictId,
+      preferredClaimId: claimId,
+    });
+    return data.resolveConflict;
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'ALREADY_RESOLVED') return false;
+    throw err;
+  }
+}
+
+const NO_CONFLICTS: Conflict[] = [];
 
 export function useGraph() {
   const queryClient = useQueryClient();
@@ -22,6 +40,7 @@ export function useGraph() {
   const conflictsQuery = useQuery({
     queryKey: ['conflicts'],
     queryFn: () => gqlRequest<{ conflicts: Conflict[] }>(GET_CONFLICTS),
+    refetchInterval: 30000,
   });
 
   const refetch = () => {
@@ -30,24 +49,32 @@ export function useGraph() {
   };
 
   const resolveMutation = useMutation({
-    mutationFn: (args: ResolveArgs) =>
-      gqlRequest<{ resolveConflict: boolean }>(RESOLVE_CONFLICT, { ...args }).catch((err) => {
-        // Someone (another tab, another click) got there first: the refetch shows their choice.
-        if (err instanceof ApiError && err.code === 'ALREADY_RESOLVED') return { resolveConflict: false };
-        throw err;
-      }),
+    mutationFn: async (choices: Choice[]) => {
+      const results = await Promise.all(choices.map(resolveOne));
+      return results.some(Boolean);
+    },
     onSettled: refetch,
   });
 
+  const graph = graphQuery.data?.identityGraph;
+  const conflicts = conflictsQuery.data?.conflicts ?? NO_CONFLICTS;
+  const documents = useMemo(() => toDocuments(graph), [graph]);
+  const facts = useMemo(() => toFacts(documents, conflicts, graph), [documents, conflicts, graph]);
+
+  const disputes = useMemo(() => toDisputes(conflicts), [conflicts]);
+
   return {
-    graph: graphQuery.data?.identityGraph,
-    conflicts: conflictsQuery.data?.conflicts ?? [],
-    isLoading: graphQuery.isLoading,
+    graph,
+    conflicts,
+    disputes,
+    documents,
+    facts,
+    isLoading: graphQuery.isLoading || conflictsQuery.isLoading,
     isFetching: graphQuery.isFetching || conflictsQuery.isFetching,
-    isError: graphQuery.isError,
-    error: graphQuery.error,
+    // A failed background refresh keeps the last good data on screen.
+    error: (!graph && graphQuery.error) || (!conflictsQuery.data && conflictsQuery.error) || null,
     refetch,
-    resolveConflict: resolveMutation.mutate,
+    resolve: resolveMutation.mutate,
     isResolving: resolveMutation.isPending,
     resolveError: resolveMutation.error,
   };

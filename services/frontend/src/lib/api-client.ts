@@ -28,7 +28,7 @@ export function signInDemo(): Promise<unknown> {
 }
 
 export function signOut(): Promise<unknown> {
-  return postJSON('/api/v1/auth/logout').catch(() => undefined);
+  return postJSON('/api/v1/auth/logout');
 }
 
 export function fetchMe(): Promise<Me> {

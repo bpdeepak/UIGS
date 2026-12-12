@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight } from 'lucide-react';
 import { signInDemo, wakeGraphEngine } from '@/lib/api-client';
+import { buttonClass } from '@/components/ui/button';
 import { WakingNotice } from './WakingNotice';
 
 export function TryDemoButton() {
@@ -25,18 +25,13 @@ export function TryDemoButton() {
   };
 
   return (
-    <div className="flex flex-col items-center gap-3">
-      <button
-        onClick={start}
-        disabled={pending}
-        className="inline-flex items-center gap-2 px-8 py-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-70 text-white font-medium rounded-xl transition-colors text-lg"
-      >
-        {pending ? 'Starting the demo…' : 'Try the demo'}
-        <ArrowRight size={20} />
+    <div className="flex flex-col items-start gap-3">
+      <button onClick={start} disabled={pending} className={buttonClass('primary', 'lg')}>
+        {pending ? 'Starting the demo' : 'Try the demo'}
       </button>
       {pending && <WakingNotice afterMs={3000} />}
       {error && (
-        <p role="alert" className="text-sm text-red-300">
+        <p role="alert" className="text-sm leading-5 text-stamp">
           {error}
         </p>
       )}
