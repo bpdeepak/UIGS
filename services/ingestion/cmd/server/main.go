@@ -22,6 +22,7 @@ import (
 	"github.com/uigs/ingestion/internal/queue"
 	"github.com/uigs/ingestion/internal/repository"
 	"github.com/uigs/pkg/auth"
+	"github.com/uigs/pkg/envx"
 	"github.com/uigs/pkg/httpx"
 	"github.com/uigs/pkg/redisx"
 )
@@ -111,8 +112,12 @@ func run(logger *slog.Logger) error {
 	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		return fmt.Errorf("TRUSTED_PROXIES: %w", err)
 	}
-	router.TrustedPlatform = cfg.ClientIPHeader
-	router.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.NoStore(), httpx.CORS(cfg.AllowedOrigins))
+	// ClientIP resolves the visitor's IP into a header only it can set; ClientIP() then reads it.
+	router.TrustedPlatform = httpx.ResolvedClientIPHeader
+	if cfg.ProxySecret == "" && cfg.AppEnv == envx.Production {
+		logger.Warn("PROXY_SECRET not set: visitors through the frontend share its IP for rate limits")
+	}
+	router.Use(httpx.ClientIP(cfg.ProxySecret, cfg.ClientIPHeader), httpx.Recovery(logger), httpx.Logger(logger), httpx.NoStore(), httpx.CORS(cfg.AllowedOrigins))
 	// Blocks login CSRF: a foreign site making a visitor's browser sign in (e.g. as the demo user).
 	crossOrigin, err := httpx.CrossOrigin(cfg.AllowedOrigins)
 	if err != nil {
