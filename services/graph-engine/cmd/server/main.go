@@ -21,6 +21,7 @@ import (
 	"github.com/uigs/graph-engine/internal/expiry"
 	"github.com/uigs/graph-engine/internal/gql"
 	"github.com/uigs/graph-engine/internal/graph"
+	"github.com/uigs/graph-engine/internal/live"
 	"github.com/uigs/graph-engine/internal/server"
 	"github.com/uigs/pkg/auth"
 	"github.com/uigs/pkg/redisx"
@@ -35,6 +36,9 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// maxStreamsPerUser allows a few tabs per account.
+const maxStreamsPerUser = 8
 
 func run(logger *slog.Logger) error {
 	cfg, err := config.Load()
@@ -66,8 +70,10 @@ func run(logger *slog.Logger) error {
 	var (
 		workers  sync.WaitGroup
 		hooks    graph.Hooks
-		resolver = &gql.Resolver{Store: store, ManualProcessing: cfg.ManualProcessing, Logger: logger}
+		hub      = live.NewHub(maxStreamsPerUser)
+		resolver = &gql.Resolver{Store: store, ManualProcessing: cfg.ManualProcessing, Logger: logger, Notify: hub.Notify}
 	)
+	hooks.GraphChanged = func(_ context.Context, userID string) { hub.Notify(userID) }
 	if cfg.IngestionURL == "" {
 		logger.Warn("INGESTION_INTERNAL_URL not set: conflict resolutions are kept in Neo4j only and lost on a graph rebuild")
 	} else {
@@ -81,8 +87,12 @@ func run(logger *slog.Logger) error {
 		defer rdb.Close()
 		graphCache := cache.New(rdb, time.Minute, logger)
 		resolver.Cache = graphCache
-		scheduler := expiry.New(rdb, store, graphCache.Invalidate, logger)
-		hooks.GraphChanged = graphCache.Invalidate
+		changed := func(ctx context.Context, userID string) {
+			graphCache.Invalidate(ctx, userID)
+			hub.Notify(userID)
+		}
+		scheduler := expiry.New(rdb, store, changed, logger)
+		hooks.GraphChanged = changed
 		hooks.CredentialStored = func(ctx context.Context, userID, credentialID, expirationDate string) {
 			if err := scheduler.Schedule(ctx, userID, credentialID, expirationDate); err != nil {
 				logger.Warn("credential not scheduled for expiry", "credential_id", credentialID, "error", err)
@@ -112,7 +122,7 @@ func run(logger *slog.Logger) error {
 	srv := &http.Server{
 		Addr: fmt.Sprintf(":%d", cfg.Port),
 		Handler: server.NewRouter(resolver, server.Options{
-			Tokens: tokens, Auth: authOpts, AllowedOrigins: cfg.AllowedOrigins, Playground: cfg.PlaygroundEnabled,
+			Tokens: tokens, Auth: authOpts, Live: hub, AllowedOrigins: cfg.AllowedOrigins, Playground: cfg.PlaygroundEnabled,
 		}, logger),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,

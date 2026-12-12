@@ -1,17 +1,18 @@
 import { Sidebar } from '@/components/layout/Sidebar';
+import { PrivacyProvider } from '@/components/privacy/Privacy';
+import { LiveUpdates } from '@/components/session/LiveUpdates';
 import { SessionGate } from '@/components/session/SessionGate';
 
-export default function DashboardLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   return (
     <SessionGate>
-      <div className="flex min-h-screen bg-gray-100">
-        <Sidebar />
-        <main className="flex-1 overflow-auto">{children}</main>
-      </div>
+      <LiveUpdates />
+      <PrivacyProvider>
+        <div className="flex min-h-screen flex-col md:flex-row">
+          <Sidebar />
+          <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+        </div>
+      </PrivacyProvider>
     </SessionGate>
   );
 }

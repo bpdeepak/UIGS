@@ -22,20 +22,30 @@ export class ApiError extends Error {
 let refreshing: Promise<boolean> | null = null;
 
 function refreshSession(): Promise<boolean> {
-  refreshing ??= fetch('/api/v1/auth/refresh', { method: 'POST' })
-    .then((res) => res.ok)
-    .catch(() => false)
+  refreshing ??= send('/api/v1/auth/refresh', { method: 'POST' })
+    .then((res) => {
+      // Only a refusal ends the session; a sleeping or failing server must not sign anyone out.
+      if (!res.ok && res.status !== 401) throw new ApiError('The server is not responding. Try again shortly.', res.status);
+      return res.ok;
+    })
     .finally(() => {
       refreshing = null;
     });
   return refreshing;
 }
 
+/** fetch rejects with browser-specific wording ("Failed to fetch") when the network is down. */
+function send(path: string, init?: RequestInit): Promise<Response> {
+  return fetch(path, init).catch((cause) => {
+    throw new Error('The connection failed. Check your network and try again.', { cause });
+  });
+}
+
 /** fetch that renews an expired access token once, then gives up with UnauthorizedError. */
 export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
-  let res = await fetch(path, init);
+  let res = await send(path, init);
   if (res.status === 401 && (await refreshSession())) {
-    res = await fetch(path, init);
+    res = await send(path, init);
   }
   if (res.status === 401) {
     throw new UnauthorizedError();
@@ -52,6 +62,12 @@ export async function postJSON<T>(path: string, body?: unknown, headers?: Header
   return readJSON<T>(res);
 }
 
+/** For endpoints that work without a session, where a 401 is an answer and not an expired session. */
+export async function publicJSON<T>(path: string, body?: unknown): Promise<T> {
+  const init = body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  return readJSON<T>(await send(path, init));
+}
+
 export async function getJSON<T>(path: string): Promise<T> {
   return readJSON<T>(await apiFetch(path));
 }
@@ -59,7 +75,7 @@ export async function getJSON<T>(path: string): Promise<T> {
 async function readJSON<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new ApiError(data.message || `Request failed (HTTP ${res.status})`, res.status, data.error);
+    throw new ApiError(data.message || 'The server is not responding. Try again shortly.', res.status, data.error);
   }
   return data as T;
 }

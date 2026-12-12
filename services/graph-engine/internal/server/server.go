@@ -12,6 +12,7 @@ import (
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/gin-gonic/gin"
 	"github.com/uigs/graph-engine/internal/gql"
+	"github.com/uigs/graph-engine/internal/live"
 	"github.com/uigs/pkg/auth"
 	"github.com/uigs/pkg/httpx"
 )
@@ -22,6 +23,7 @@ type Options struct {
 	Auth           auth.Options
 	AllowedOrigins []string
 	Playground     bool
+	Live           *live.Hub // nil turns off GET /events
 }
 
 // NewRouter exposes /graphql plus the health, readiness and manual-processing endpoints.
@@ -43,6 +45,9 @@ func NewRouter(res *gql.Resolver, opts Options, logger *slog.Logger) *gin.Engine
 	// Preflights never reach requireAuth: the CORS middleware answers OPTIONS first.
 	r.GET("/graphql", requireAuth, gin.WrapH(gqlServer))
 	r.POST("/graphql", requireAuth, gin.WrapH(gqlServer))
+	if opts.Live != nil {
+		r.GET("/events", requireAuth, live.Stream(opts.Live, live.StreamOptions{Heartbeat: 20 * time.Second, MaxAge: 10 * time.Minute}))
+	}
 	if opts.Playground {
 		r.GET("/playground", gin.WrapH(playground.Handler("UIGS Graph Engine", "/graphql")))
 	}

@@ -43,6 +43,19 @@ type Decomposition struct {
 	Claims     []Claim
 }
 
+// Fingerprint is equal for two uploads of the same credential, whatever event carried them.
+func (d Decomposition) Fingerprint() string {
+	c := d.Credential
+	if c.Source == string(models.SourceTypeOIDC) {
+		c.IssuanceDate = "" // the sign-in time: signing in again is not a new credential
+	}
+	parts := []string{c.Source, c.Issuer, c.IssuerName, c.Type, c.IssuanceDate, c.ExpirationDate}
+	for _, claim := range d.Claims {
+		parts = append(parts, claim.Attribute, claim.Value)
+	}
+	return derivedID(append([]string{"credential-content"}, parts...)...)
+}
+
 // Decompose converts a queue message into a credential and its flattened claims.
 // It does no I/O, so it is fully unit-testable.
 func Decompose(msg models.QueueMessage) (Decomposition, error) {
@@ -91,7 +104,7 @@ func flatten(prefix string, obj map[string]any, out *[]Claim) {
 		if prefix != "" {
 			attr = prefix + "." + key
 		}
-		if attr == "id" || raw == nil {
+		if attr == "id" || models.IsEmptyValue(raw) { // a blank value must not contradict a real one
 			continue
 		}
 		if nested, ok := raw.(map[string]any); ok {
@@ -133,6 +146,9 @@ func issuerFields(v any) (id, name string) {
 
 // credentialType returns the most specific type, ignoring the generic "VerifiableCredential".
 func credentialType(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
 	types, _ := v.([]any)
 	for _, t := range types {
 		if s, ok := t.(string); ok && s != "VerifiableCredential" {

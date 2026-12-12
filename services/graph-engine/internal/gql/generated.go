@@ -46,11 +46,12 @@ type ComplexityRoot struct {
 	}
 
 	GraphEdge struct {
-		Confidence func(childComplexity int) int
-		EdgeID     func(childComplexity int) int
-		EdgeType   func(childComplexity int) int
-		SourceID   func(childComplexity int) int
-		TargetID   func(childComplexity int) int
+		Confidence       func(childComplexity int) int
+		EdgeID           func(childComplexity int) int
+		EdgeType         func(childComplexity int) int
+		PreferredClaimID func(childComplexity int) int
+		SourceID         func(childComplexity int) int
+		TargetID         func(childComplexity int) int
 	}
 
 	GraphNode struct {
@@ -180,6 +181,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.GraphEdge.EdgeType(childComplexity), true
+	case "GraphEdge.preferredClaimId":
+		if e.ComplexityRoot.GraphEdge.PreferredClaimID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphEdge.PreferredClaimID(childComplexity), true
 	case "GraphEdge.sourceId":
 		if e.ComplexityRoot.GraphEdge.SourceID == nil {
 			break
@@ -478,6 +485,8 @@ func (ec *executionContext) childFields_GraphEdge(ctx context.Context, field gra
 		return ec.fieldContext_GraphEdge_targetId(ctx, field)
 	case "confidence":
 		return ec.fieldContext_GraphEdge_confidence(ctx, field)
+	case "preferredClaimId":
+		return ec.fieldContext_GraphEdge_preferredClaimId(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type GraphEdge", field.Name)
 }
@@ -1067,6 +1076,29 @@ func (ec *executionContext) _GraphEdge_confidence(ctx context.Context, field gra
 }
 func (ec *executionContext) fieldContext_GraphEdge_confidence(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("GraphEdge", field, false, false, "Float")
+}
+
+func (ec *executionContext) _GraphEdge_preferredClaimId(ctx context.Context, field graphql.CollectedField, obj *GraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphEdge_preferredClaimId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.PreferredClaimID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_GraphEdge_preferredClaimId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphEdge", field, false, false, "String")
 }
 
 func (ec *executionContext) _GraphNode_nodeId(ctx context.Context, field graphql.CollectedField, obj *GraphNode) (ret graphql.Marshaler) {
@@ -2910,6 +2942,11 @@ func (ec *executionContext) _GraphEdge(ctx context.Context, sel ast.SelectionSet
 		case "confidence":
 			out.Values[i] = ec._GraphEdge_confidence(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "preferredClaimId":
+			out.Values[i] = ec._GraphEdge_preferredClaimId(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
 		default:

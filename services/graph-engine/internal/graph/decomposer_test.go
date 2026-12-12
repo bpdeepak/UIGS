@@ -147,3 +147,61 @@ func TestDecompose_RecordsSource(t *testing.T) {
 		}
 	}
 }
+
+func TestDecompose_SkipsBlankValuesAndReadsSingleType(t *testing.T) {
+	d, err := Decompose(models.QueueMessage{EventID: "e", UserID: "u", SourceType: models.SourceTypeVC, Payload: map[string]any{
+		"type":              "GymCredential",
+		"issuer":            "did:example:gym",
+		"credentialSubject": map[string]any{"name": "Jane", "email": "  ", "tags": []any{}, "active": false},
+	}})
+	if err != nil {
+		t.Fatalf("Decompose: %v", err)
+	}
+	if want := []Claim{{"active", "false"}, {"name", "Jane"}}; !reflect.DeepEqual(d.Claims, want) {
+		t.Errorf("claims = %v, want %v", d.Claims, want)
+	}
+	if d.Credential.Type != "GymCredential" {
+		t.Errorf("type = %q", d.Credential.Type)
+	}
+}
+
+func TestFingerprint(t *testing.T) {
+	decompose := func(event string, change func(map[string]any)) string {
+		payload := degreeVC(t)
+		if change != nil {
+			change(payload)
+		}
+		d, err := Decompose(models.QueueMessage{EventID: event, UserID: "u", SourceType: models.SourceTypeVC, Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Fingerprint()
+	}
+	first := decompose("e1", nil)
+	if decompose("e2", nil) != first {
+		t.Error("the same credential in another event must have the same fingerprint")
+	}
+	for name, change := range map[string]func(map[string]any){
+		"reissued":    func(p map[string]any) { p["issuanceDate"] = "2025-01-15T00:00:00Z" },
+		"other value": func(p map[string]any) { p["credentialSubject"].(map[string]any)["email"] = "new@example.com" },
+	} {
+		if decompose("e3", change) == first {
+			t.Errorf("%s: fingerprint did not change", name)
+		}
+	}
+}
+
+func TestFingerprint_RepeatedSignInIsOneIdentity(t *testing.T) {
+	signIn := func(event string, at time.Time) string {
+		d, err := Decompose(models.QueueMessage{EventID: event, UserID: "u", SourceType: models.SourceTypeOIDC, Timestamp: at,
+			Payload: map[string]any{"iss": "https://accounts.google.com", "sub": "1", "email": "a@example.com"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Fingerprint()
+	}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if signIn("e1", now) != signIn("e2", now.Add(24*time.Hour)) {
+		t.Error("signing in twice produced two different identities")
+	}
+}

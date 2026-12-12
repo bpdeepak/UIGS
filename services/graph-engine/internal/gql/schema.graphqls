@@ -16,6 +16,8 @@ type GraphEdge {
   sourceId: String!
   targetId: String!
   confidence: Float!
+  "On a settled CONTRADICTS edge, the claim the user kept."
+  preferredClaimId: String
 }
 
 type IdentityGraph {

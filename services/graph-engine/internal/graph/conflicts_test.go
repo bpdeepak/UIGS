@@ -60,9 +60,14 @@ func TestFindConflicts(t *testing.T) {
 			want:     []ConflictPair{{"n1", "e1", "dob"}, {"n1", "e2", "dob"}},
 		},
 		{
+			name:     "facts that can have several values never conflict",
+			newC:     []StoredClaim{{"n1", "degree.name", "MSc"}, {"n2", "skills", `["Go"]`}},
+			existing: []StoredClaim{{"e1", "degree.name", "BSc"}, {"e2", "skills", `["Rust"]`}},
+		},
+		{
 			name:     "new claims are not compared with each other",
-			newC:     []StoredClaim{{"n1", "phone", "1"}, {"n2", "phone", "2"}},
-			existing: []StoredClaim{{"n1", "phone", "1"}, {"n2", "phone", "2"}},
+			newC:     []StoredClaim{{"n1", "email", "1"}, {"n2", "email", "2"}},
+			existing: []StoredClaim{{"n1", "email", "1"}, {"n2", "email", "2"}},
 		},
 	}
 	for _, tc := range tests {
@@ -72,5 +77,16 @@ func TestFindConflicts(t *testing.T) {
 				t.Errorf("FindConflicts = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestIsSingleValued(t *testing.T) {
+	for attribute, want := range map[string]bool{
+		"name": true, "givenName": true, "given_name": true, "dateOfBirth": true, "email": true,
+		"degree.name": false, "skills": false, "position": false, "documentNumber": false,
+	} {
+		if got := IsSingleValued(attribute); got != want {
+			t.Errorf("IsSingleValued(%q) = %v, want %v", attribute, got, want)
+		}
 	}
 }

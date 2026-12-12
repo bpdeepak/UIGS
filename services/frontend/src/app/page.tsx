@@ -1,76 +1,154 @@
 import Link from 'next/link';
-import { Network, Shield, Zap } from 'lucide-react';
+import { CredentialDocument } from '@/components/document/CredentialDocument';
+import { ConflictThread } from '@/components/document/ConflictThread';
+import { FactTable } from '@/components/profile/FactTable';
 import { TryDemoButton } from '@/components/session/TryDemoButton';
+import { Logo } from '@/components/ui/Logo';
+import { buttonClass } from '@/components/ui/button';
+import { formatDate } from '@/lib/identity';
+import { sampleEmployment, sampleFacts, sampleGovernment, sampleUniversity } from '@/lib/sample-identity';
+
+const EMAIL = (id: string) => `${id}/email`;
 
 export default function HomePage() {
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-900 via-blue-900 to-gray-900">
-      {/* Hero Section */}
-      <div className="max-w-6xl mx-auto px-4 py-20">
-        <div className="text-center">
-          <h1 className="text-5xl md:text-6xl font-bold text-white mb-6">
-            Unified Identity
-            <span className="text-blue-400"> Graph System</span>
-          </h1>
-          <p className="text-xl text-gray-300 max-w-2xl mx-auto mb-10">
-            Manage your fragmented digital identities in one place. 
-            Visualize, verify, and control your personal data across platforms.
-          </p>
-          
-          <TryDemoButton />
-          <p className="mt-4 text-sm text-gray-400">
-            Already signed in?{' '}
-            <Link href="/dashboard" className="text-blue-300 hover:underline">
-              Go to your dashboard
+    <div className="min-h-screen overflow-x-clip">
+      <div className="mx-auto max-w-[1240px] px-5 md:px-8">
+        <header className="flex h-16 items-center justify-between md:h-20">
+          <Logo />
+          <nav aria-label="Account" className="flex items-center gap-1">
+            {/* The dashboard lets a signed-in visitor straight through and sends others to sign in. */}
+            <Link href="/dashboard" className={buttonClass('quiet', 'sm')}>
+              Sign in
             </Link>
-          </p>
-          <p className="mt-6 text-xs text-gray-500 max-w-xl mx-auto">
-            The demo account is shared and reset every night. Upload sample credentials only.
-          </p>
-        </div>
+            <Link href="/register" className={buttonClass('secondary', 'sm')}>
+              Create account
+            </Link>
+          </nav>
+        </header>
 
-        {/* Features */}
-        <div className="grid md:grid-cols-3 gap-8 mt-20">
-          <FeatureCard
-            icon={<Network className="h-10 w-10 text-blue-400" />}
-            title="Visual Graph"
-            description="See your identity data as an interactive knowledge graph"
-          />
-          <FeatureCard
-            icon={<Shield className="h-10 w-10 text-green-400" />}
-            title="Conflict Detection"
-            description="Automatically detect and resolve conflicting claims"
-          />
-          <FeatureCard
-            icon={<Zap className="h-10 w-10 text-amber-400" />}
-            title="Real-time Sync"
-            description="Import credentials from multiple sources instantly"
-          />
-        </div>
+        <section className="grid items-center gap-x-12 gap-y-14 pt-10 pb-16 lg:min-h-[calc(100vh-80px)] lg:grid-cols-[5fr_6fr] lg:pt-0 lg:pb-12">
+          <div className="enter">
+            <h1 className="text-[40px] leading-[1.06] font-medium tracking-[-0.02em] text-balance md:text-[60px] md:tracking-[-0.03em]">
+              See what every ID says about you, and where they disagree
+            </h1>
+            <p className="mt-6 max-w-[34rem] text-lg leading-7 text-ink-2">
+              UIGS reads your digital credentials into one graph, shows which issuer stands behind each fact, and lets
+              you settle the ones that do not match.
+            </p>
+            <div className="mt-8">
+              <TryDemoButton />
+            </div>
+            <p className="mt-4 text-sm leading-5 text-ink-3">
+              The demo account is shared and reset every night, so use sample credentials only
+            </p>
+          </div>
+          <HeroDocuments />
+        </section>
       </div>
 
-      {/* Footer */}
-      <footer className="text-center py-8 text-gray-500 text-sm">
-        UIGS - Academic Project © 2024
+      <section className="border-y border-line bg-surface">
+        <div className="mx-auto grid max-w-[1240px] items-center gap-x-16 gap-y-10 px-5 py-20 md:px-8 lg:grid-cols-[2fr_3fr] lg:py-24">
+          <div>
+            <h2 className="text-[32px] leading-10 font-medium tracking-[-0.01em] text-balance">Every fact, next to who states it</h2>
+            <p className="mt-4 max-w-md text-base leading-6 text-ink-2">
+              A degree, a job and a government ID each describe you in their own words. UIGS lines them up, so a date of
+              birth backed by two issuers reads differently from an email that only one of them knows.
+            </p>
+          </div>
+          <div className="overflow-hidden rounded-xl bg-surface ring-1 ring-line">
+            <FactTable facts={sampleFacts.slice(0, 5)} linkDisputes={false} />
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto grid max-w-[1240px] gap-x-16 gap-y-14 px-5 py-20 md:px-8 lg:grid-cols-2 lg:py-24">
+        <div className="min-w-0">
+          <h2 className="text-[32px] leading-10 font-medium tracking-[-0.01em] text-balance">You decide which value stands</h2>
+          <p className="mt-4 max-w-md text-base leading-6 text-ink-2">
+            When two credentials contradict each other, both are shown side by side with their issuers and dates. Your
+            choice is recorded, and neither document is changed.
+          </p>
+          <ChoicePreview />
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-[32px] leading-10 font-medium tracking-[-0.01em] text-balance">It starts with a file</h2>
+          <p className="mt-4 max-w-md text-base leading-6 text-ink-2">
+            Add any W3C Verifiable Credential as JSON. You see it as a document first, and its claims join your graph
+            within seconds of adding it.
+          </p>
+          <FilePreview />
+        </div>
+      </section>
+
+      <footer className="border-t border-line">
+        <p className="mx-auto max-w-[1240px] px-5 py-8 text-sm leading-5 text-ink-3 md:px-8">
+          Unified Identity Graph System, an academic project
+        </p>
       </footer>
     </div>
   );
 }
 
-function FeatureCard({
-  icon,
-  title,
-  description,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-}) {
+function ChoicePreview() {
+  const email = sampleFacts.find((fact) => fact.attribute === 'email');
   return (
-    <div className="bg-white/10 backdrop-blur-sm rounded-xl p-6 border border-white/10">
-      <div className="mb-4">{icon}</div>
-      <h3 className="text-xl font-semibold text-white mb-2">{title}</h3>
-      <p className="text-gray-400">{description}</p>
+    <ul className="mt-8 divide-y divide-line rounded-xl bg-surface ring-1 ring-line">
+      {email?.values.map(({ value, documents: [source] }) => (
+        <li key={value} className="flex gap-3 px-5 py-4 text-sm leading-5">
+          <span aria-hidden className="mt-1 h-3 w-2 shrink-0 rounded-[2px]" style={{ backgroundColor: source.ink }} />
+          <span className="min-w-0">
+            <span className="block font-medium break-words">{value}</span>
+            <span className="block text-ink-2">
+              {source.issuer}, issued {formatDate(source.issuedAt)}
+            </span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const FILE = `{
+  "type": ["VerifiableCredential",
+           "EmploymentCredential"],
+  "issuer": "Example Tech Corp",
+  "credentialSubject": {
+    "name": "John Doe"
+  }
+}`;
+
+function FilePreview() {
+  return (
+    <pre className="mt-8 overflow-x-auto rounded-xl bg-surface px-5 py-4 font-mono text-[13px] leading-6 text-ink-2 ring-1 ring-line max-sm:text-[11px]">
+      {FILE}
+    </pre>
+  );
+}
+
+/** Three sample credentials on a desk, joined where two of them disagree. */
+function HeroDocuments() {
+  return (
+    <div className="enter [animation-delay:80ms]">
+      <ConflictThread className="mx-auto h-[580px] w-full max-w-[640px] max-sm:h-[640px]">
+        <CredentialDocument
+          document={sampleGovernment}
+          maxClaims={4}
+          className="absolute top-0 right-[5%] w-[45%] rotate-6 max-sm:hidden"
+        />
+        <CredentialDocument
+          document={sampleUniversity}
+          disputedClaimId={EMAIL(sampleUniversity.id)}
+          maxClaims={3}
+          className="absolute top-12 left-0 w-[45%] max-sm:top-0 max-sm:w-[82%]"
+        />
+        <CredentialDocument
+          document={sampleEmployment}
+          disputedClaimId={EMAIL(sampleEmployment.id)}
+          maxClaims={3}
+          className="absolute right-0 bottom-0 w-[45%] max-sm:w-[82%]"
+        />
+      </ConflictThread>
     </div>
   );
 }

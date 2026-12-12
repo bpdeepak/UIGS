@@ -17,6 +17,8 @@ type GraphEdge struct {
 	SourceID   string  `json:"sourceId"`
 	TargetID   string  `json:"targetId"`
 	Confidence float64 `json:"confidence"`
+	// On a settled CONTRADICTS edge, the claim the user kept.
+	PreferredClaimID *string `json:"preferredClaimId,omitempty"`
 }
 
 type GraphNode struct {

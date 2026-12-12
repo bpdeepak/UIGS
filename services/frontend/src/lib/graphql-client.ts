@@ -33,6 +33,7 @@ export const GET_IDENTITY_GRAPH = `
         sourceId
         targetId
         confidence
+        preferredClaimId
       }
     }
   }

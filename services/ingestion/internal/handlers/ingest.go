@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -91,11 +92,14 @@ func (h *IngestHandler) HandleIngest(c *gin.Context) {
 		errorJSON(c, http.StatusUnprocessableEntity, "unsupported_source", "OIDC identities are added by signing in with the provider")
 		return
 	}
-	if req.SourceType == shared.SourceTypeVC {
-		if err := validateVC(req.Payload); err != nil {
-			errorJSON(c, http.StatusUnprocessableEntity, "invalid_credential", err.Error())
-			return
-		}
+	if req.SourceType != shared.SourceTypeVC {
+		// The graph engine would dead-letter anything else after we had answered "accepted".
+		errorJSON(c, http.StatusUnprocessableEntity, "unsupported_source", "Only Verifiable Credentials (source_type VC) can be uploaded")
+		return
+	}
+	if err := validateVC(req.Payload); err != nil {
+		errorJSON(c, http.StatusUnprocessableEntity, "invalid_credential", err.Error())
+		return
 	}
 
 	idemKey := c.GetHeader("Idempotency-Key")
@@ -225,12 +229,17 @@ func validateVC(payload map[string]any) error {
 	}
 	var vc shared.VerifiableCredential
 	if err := json.Unmarshal(raw, &vc); err != nil {
-		return errors.New("payload is not a Verifiable Credential: " + err.Error())
+		// The decoder's text names Go types; the field is the part a caller can fix.
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) && typeErr.Field != "" {
+			return fmt.Errorf("%s has the wrong format for a Verifiable Credential", typeErr.Field)
+		}
+		return errors.New("payload is not a Verifiable Credential")
 	}
-	if !vc.IsValid() {
-		return errors.New("credential needs @context, type, issuer, issuanceDate and credentialSubject")
+	if err := vc.Validate(); err != nil {
+		return err
 	}
-	if reservedIssuers[strings.TrimRight(strings.ToLower(strings.TrimSpace(vc.GetIssuerID())), "/")] {
+	if isReservedIssuer(vc.GetIssuerID()) || isReservedIssuer(vc.GetIssuerName()) { // the name is what people see
 		return errors.New("issuer is reserved for sign-in providers; sign in with that provider instead")
 	}
 	for _, t := range vc.Type {
@@ -246,6 +255,11 @@ func validateVC(payload map[string]any) error {
 var reservedIssuers = map[string]bool{
 	"https://accounts.google.com": true,
 	"accounts.google.com":         true,
+	"google":                      true,
+}
+
+func isReservedIssuer(s string) bool {
+	return reservedIssuers[strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), "/")]
 }
 
 func checksum(data []byte) string {

@@ -1,7 +1,7 @@
 /**
  * Ingestion service: sessions and credential upload.
  */
-import { getJSON, postJSON } from './http';
+import { getJSON, postJSON, publicJSON } from './http';
 
 export interface IngestRequest {
   source_type: 'VC' | 'OIDC' | 'MANUAL';
@@ -24,11 +24,29 @@ export function ingestCredential(data: IngestRequest): Promise<IngestResponse> {
 }
 
 export function signInDemo(): Promise<unknown> {
-  return postJSON('/api/v1/auth/demo');
+  return publicJSON('/api/v1/auth/demo', {});
+}
+
+export interface Account {
+  email: string;
+  password: string;
+  display_name?: string;
+}
+
+export function signIn(account: Account): Promise<unknown> {
+  return publicJSON('/api/v1/auth/login', account);
+}
+
+export function register(account: Account): Promise<unknown> {
+  return publicJSON('/api/v1/auth/register', account);
+}
+
+export function fetchProviders(): Promise<{ google: boolean; demo: boolean }> {
+  return publicJSON('/api/v1/auth/providers');
 }
 
 export function signOut(): Promise<unknown> {
-  return postJSON('/api/v1/auth/logout').catch(() => undefined);
+  return postJSON('/api/v1/auth/logout');
 }
 
 export function fetchMe(): Promise<Me> {
@@ -38,4 +56,16 @@ export function fetchMe(): Promise<Me> {
 /** Starts the sleeping graph engine early so it is awake by the time the dashboard asks for data. */
 export function wakeGraphEngine(): void {
   fetch('/api/graph/health').catch(() => undefined);
+}
+
+export interface AuditEvent {
+  event_id: string;
+  source_type: 'VC' | 'OIDC' | 'MANUAL' | 'DECISION' | 'RESET';
+  raw_payload: unknown;
+  created_at: string;
+}
+
+/** The newest 100 entries of the caller's audit log. */
+export async function fetchActivity(): Promise<AuditEvent[]> {
+  return (await getJSON<{ events: AuditEvent[] }>('/api/v1/events')).events;
 }

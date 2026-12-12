@@ -54,6 +54,8 @@ type Resolver struct {
 	// ManualProcessing enables processPendingEvents; it drains the shared queue,
 	// so it is a dev helper and production config refuses it.
 	ManualProcessing bool
+	// Notify, when set, tells the user's open tabs that their graph changed.
+	Notify func(userID string)
 }
 
 // maxDrainBatch caps processPendingEvents so one request can't hold the queue.
@@ -131,6 +133,9 @@ func resolveError(err error) (bool, error) {
 func (r *Resolver) invalidate(ctx context.Context, userID string) {
 	if r.Cache != nil {
 		r.Cache.Invalidate(ctx, userID)
+	}
+	if r.Notify != nil {
+		r.Notify(userID)
 	}
 }
 

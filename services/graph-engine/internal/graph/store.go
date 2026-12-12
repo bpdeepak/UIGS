@@ -24,6 +24,8 @@ type Edge struct {
 	SourceID   string
 	TargetID   string
 	Confidence float64
+	// PreferredClaimID is set on a resolved CONTRADICTS edge: the claim the user kept.
+	PreferredClaimID string
 }
 
 // UserGraph is one user's identity graph.
@@ -44,7 +46,7 @@ type Conflict struct {
 
 // ApplyResult summarises what one event changed in the graph.
 type ApplyResult struct {
-	Duplicate    bool   // event was already applied (redelivery)
+	Duplicate    bool   // event was already applied, or the user already has this credential
 	CredentialID string // node_id of the credential, new or existing
 	Claims       int
 	Conflicts    int
@@ -179,9 +181,12 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition, 
 		return ApplyResult{}, fmt.Errorf("locking user: %w", err)
 	}
 
-	existing, err := tx.Run(ctx,
-		"MATCH (c:Credential {event_id: $event_id}) RETURN c.node_id AS node_id",
-		map[string]any{"event_id": d.Credential.EventID})
+	existing, err := tx.Run(ctx, `
+		MATCH (c:Credential {event_id: $event_id}) RETURN c.node_id AS node_id
+		UNION
+		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(c:Credential {fingerprint: $fingerprint})
+		RETURN c.node_id AS node_id`,
+		map[string]any{"event_id": d.Credential.EventID, "user_id": d.UserID, "fingerprint": d.Fingerprint()})
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("checking for duplicate event: %w", err)
 	}
@@ -196,7 +201,7 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition, 
 	credRes, err := tx.Run(ctx, `
 		MATCH (u:User {node_id: $user_id})
 		CREATE (c:Credential {
-			node_id: $credential_id, event_id: $event_id, issuer: $issuer, issuer_name: $issuer_name,
+			node_id: $credential_id, event_id: $event_id, fingerprint: $fingerprint, issuer: $issuer, issuer_name: $issuer_name,
 			credential_type: $credential_type, issuance_date: $issuance_date,
 			expiration_date: $expiration_date, source_type: $source_type,
 			issuer_verified: $issuer_verified, status: $status, created_at: datetime()
@@ -208,6 +213,7 @@ func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition, 
 			"credential_id":   CredentialID(d.Credential.EventID),
 			"belongs_edge_id": EdgeID("BELONGS_TO", CredentialID(d.Credential.EventID), d.UserID),
 			"event_id":        d.Credential.EventID,
+			"fingerprint":     d.Fingerprint(),
 			"issuer":          d.Credential.Issuer,
 			"issuer_name":     d.Credential.IssuerName,
 			"credential_type": d.Credential.Type,
@@ -376,11 +382,12 @@ func (s *Store) UserGraph(ctx context.Context, userID string) (UserGraph, error)
 			id = r.ElementId // edges written by the old Python engine may lack edge_id
 		}
 		g.Edges = append(g.Edges, Edge{
-			ID:         id,
-			Type:       r.Type,
-			SourceID:   idByElement[r.StartElementId],
-			TargetID:   idByElement[r.EndElementId],
-			Confidence: confidence(r.Props["confidence"]),
+			ID:               id,
+			Type:             r.Type,
+			SourceID:         idByElement[r.StartElementId],
+			TargetID:         idByElement[r.EndElementId],
+			Confidence:       confidence(r.Props["confidence"]),
+			PreferredClaimID: asString(r.Props["preferred_claim_id"]),
 		})
 	}
 	return g, nil
@@ -414,11 +421,13 @@ func (s *Store) NodeByID(ctx context.Context, userID, nodeID string) (*Node, err
 	return &node, nil
 }
 
-// Conflicts lists a user's unresolved conflicts, each exactly once.
+// Conflicts lists a user's unresolved conflicts, each exactly once. A conflict with an
+// expired claim is left out: expired claims are no longer evidence (see applyTx).
 func (s *Store) Conflicts(ctx context.Context, userID string) ([]Conflict, error) {
 	res, err := neo4j.ExecuteQuery(ctx, s.driver, `
 		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(:Credential)-[:SUPPORTS]->(a:Claim)-[r:CONTRADICTS]->(b:Claim)
 		WHERE coalesce(r.resolved, false) = false
+		  AND coalesce(a.status, 'active') <> 'expired' AND coalesce(b.status, 'active') <> 'expired'
 		RETURN DISTINCT r.edge_id AS id, elementId(r) AS element_id, a.attribute AS attribute,
 		       a.node_id AS a_id, a.value AS a_value, b.node_id AS b_id, b.value AS b_value
 		ORDER BY attribute`,
@@ -430,6 +439,9 @@ func (s *Store) Conflicts(ctx context.Context, userID string) ([]Conflict, error
 	out := make([]Conflict, 0, len(res.Records))
 	for _, rec := range res.Records {
 		m := rec.AsMap()
+		if !IsSingleValued(asString(m["attribute"])) {
+			continue // recorded before conflicts were limited to single-valued facts
+		}
 		id := asString(m["id"])
 		if id == "" {
 			id = asString(m["element_id"])

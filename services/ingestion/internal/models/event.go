@@ -2,6 +2,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	shared "github.com/uigs/pkg/models"
@@ -15,6 +16,15 @@ type IngestionEvent struct {
 	RawPayload []byte            `json:"raw_payload" db:"raw_payload"`
 	Checksum   string            `json:"checksum" db:"checksum"`
 	CreatedAt  time.Time         `json:"created_at" db:"created_at"`
+}
+
+// MarshalJSON sends the payload as the JSON it is; a plain []byte would be base64.
+func (e IngestionEvent) MarshalJSON() ([]byte, error) {
+	type event IngestionEvent // drops this method, so Marshal below doesn't recurse
+	return json.Marshal(struct {
+		event
+		RawPayload json.RawMessage `json:"raw_payload"`
+	}{event(e), json.RawMessage(e.RawPayload)})
 }
 
 // IngestionRequest represents the incoming request for credential ingestion.

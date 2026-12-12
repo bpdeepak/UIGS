@@ -12,8 +12,8 @@ export function WakingNotice({ afterMs = 4000 }: { afterMs?: number }) {
 
   if (!show) return null;
   return (
-    <p className="text-sm text-gray-500" role="status">
-      The free-tier servers are waking up. This can take up to a minute.
+    <p className="enter max-w-sm text-sm leading-5 text-ink-3" role="status">
+      The servers sleep when nobody is using them. Waking them can take up to a minute.
     </p>
   );
 }
