@@ -1,0 +1,28 @@
+name: Demo reset
+
+# Nightly: restore the shared demo account, and keep the free tiers from pausing
+# (AuraDB Free pauses after 72 h idle, CloudAMQP deletes instances idle for 2 months).
+# GitHub disables schedules after 60 days without repository activity.
+on:
+  schedule:
+    - cron: "30 21 * * *" # 03:00 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-reset
+
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Reset the demo account
+        env:
+          INGEST_URL: ${{ vars.UIGS_INGEST_URL }}
+          GRAPH_URL: ${{ vars.UIGS_GRAPH_URL }}
+          INTERNAL_HMAC_SECRET: ${{ secrets.UIGS_INTERNAL_HMAC_SECRET }}
+        run: scripts/demo-reset.sh
