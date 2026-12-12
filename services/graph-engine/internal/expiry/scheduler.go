@@ -49,7 +49,7 @@ func New(rdb *redis.Client, store Store, onExpired func(context.Context, string)
 
 // Schedule queues one credential. Re-scheduling the same credential just moves it.
 func (s *Scheduler) Schedule(ctx context.Context, userID, credentialID, expirationDate string) error {
-	at, err := ParseExpiration(expirationDate)
+	at, err := graph.ParseExpiration(expirationDate)
 	if err != nil {
 		return err
 	}
@@ -132,19 +132,4 @@ func (s *Scheduler) requeue(ctx context.Context, member string, at time.Time) {
 		// Reconcile on the next restart will pick it up again.
 		s.logger.Error("requeueing expiry failed", "member", member, "error", err)
 	}
-}
-
-// ParseExpiration accepts the date formats credentials use in practice. A bare
-// date means the credential is valid through that whole day (UTC).
-func ParseExpiration(s string) (time.Time, error) {
-	s = strings.TrimSpace(s)
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t, nil
-		}
-	}
-	if t, err := time.Parse(time.DateOnly, s); err == nil {
-		return t.AddDate(0, 0, 1), nil
-	}
-	return time.Time{}, fmt.Errorf("unrecognised expiration date %q", s)
 }

@@ -118,25 +118,6 @@ func TestReconcile_QueuesValidAndSkipsBadDates(t *testing.T) {
 	}
 }
 
-func TestParseExpiration(t *testing.T) {
-	tests := []struct {
-		in   string
-		want time.Time
-		ok   bool
-	}{
-		{"2026-06-01T10:00:00Z", time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC), true},
-		{"2026-06-01T10:00:00", time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC), true},
-		{"2026-06-01", time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC), true},
-		{"June 2026", time.Time{}, false},
-	}
-	for _, tc := range tests {
-		got, err := ParseExpiration(tc.in)
-		if (err == nil) != tc.ok || !got.Equal(tc.want) {
-			t.Errorf("ParseExpiration(%q) = %v, %v; want %v ok=%v", tc.in, got, err, tc.want, tc.ok)
-		}
-	}
-}
-
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
