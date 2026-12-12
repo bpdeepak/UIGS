@@ -113,6 +113,12 @@ func run(logger *slog.Logger) error {
 	}
 	router.TrustedPlatform = cfg.ClientIPHeader
 	router.Use(httpx.Recovery(logger), httpx.Logger(logger), httpx.NoStore(), httpx.CORS(cfg.AllowedOrigins))
+	// Blocks login CSRF: a foreign site making a visitor's browser sign in (e.g. as the demo user).
+	crossOrigin, err := httpx.CrossOrigin(cfg.AllowedOrigins)
+	if err != nil {
+		return fmt.Errorf("CORS_ALLOWED_ORIGINS: %w", err)
+	}
+	router.Use(crossOrigin)
 
 	router.GET("/health", handlers.HandleHealth)
 	router.GET("/ready", handlers.HandleReadiness(

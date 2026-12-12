@@ -2,6 +2,7 @@
 package httpx
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -106,4 +107,25 @@ func NoStore() gin.HandlerFunc {
 		c.Header("Cache-Control", "no-store")
 		c.Next()
 	}
+}
+
+// CrossOrigin refuses cross-site browser writes (e.g. login CSRF) using Go's
+// CrossOriginProtection; trusted lists origins allowed to post, such as the frontend.
+func CrossOrigin(trusted []string) (gin.HandlerFunc, error) {
+	p := http.NewCrossOriginProtection()
+	for _, o := range trusted {
+		if o == "*" {
+			continue
+		}
+		if err := p.AddTrustedOrigin(strings.TrimSuffix(o, "/")); err != nil {
+			return nil, fmt.Errorf("trusted origin %q: %w", o, err)
+		}
+	}
+	return func(c *gin.Context) {
+		if err := p.Check(c.Request); err != nil {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "cross_origin", "message": "Cross-site request refused"})
+			return
+		}
+		c.Next()
+	}, nil
 }
