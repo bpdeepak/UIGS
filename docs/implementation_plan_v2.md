@@ -278,7 +278,7 @@ holds no database credentials; the graph context it needs is sent with each requ
 | 1 | Foundation | ✅ Done | Go ingestion, Postgres, RabbitMQ, Compose |
 | 2 | Unification | ✅ Done (Python) | Graph model, decomposition, conflicts, GraphQL |
 | **2b** | **Go port + hardening** | ✅ Done | `go.work`, `pkg/`, graph-engine in Go, JWT/OIDC, outbox, migrations, Redis |
-| **2c** | **Deploy the walking skeleton** | In progress (code done, deploy next) | Vercel + Render + managed data, CI/CD, demo account (§8) |
+| **2c** | **Deploy the walking skeleton** | Live at https://uigs.vercel.app (client-IP header still open) | Vercel + Render + managed data, CI/CD, demo account (§8) |
 | 3 | Experience | Partial | RTK Query migration, login, SSE live updates, conflict CAS UI, cold-start UX |
 | 4 | Intelligence | Planned | XGBoost + SHAP link scorer, LangGraph assistant on Groq, evals |
 | 5 | Product readiness | Planned | Privacy/legal pages, data export/delete, monitoring, quotas, load test (§9) |
@@ -330,8 +330,8 @@ This pulled the HMAC part of T4.1 forward into `pkg/auth`.
 
 ### Phase 2c — Deploy the walking skeleton (≈ 4 days)
 
-Progress (branch `feat/phase-2c-deploy`): the code side is done and checked locally;
-the deploy itself (Render, Vercel, GitHub settings) follows `docs/deploy.md`.
+Deployed 2026-12-12 following `docs/deploy.md`: https://uigs.vercel.app. `make smoke` passes against
+Render, the Demo reset workflow passes on GitHub, and demo sign-in and conflict resolution work on the live site.
 - T2c.1: `make prod-local-up` + `make smoke` passed against Neon, AuraDB, CloudAMQP and
   Upstash (TLS everywhere; both services also start with `APP_ENV=production`).
 - T2c.2: `render.yaml` with `autoDeployTrigger: checksPass`, so Render deploys only commits
