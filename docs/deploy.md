@@ -62,8 +62,15 @@ GitHub stops scheduled workflows after 60 days without a commit; re-enable it fr
 
 - **AuraDB paused** (graph queries fail, `/ready` says `neo4j: not_ready`): resume it in the Aura
   console. It is deleted after 30 days paused; if that happens, create a new instance, update
-  the `NEO4J_*` values on Render and run `./main replay` from the Render shell or locally with
-  `.env.production`: Neo4j is rebuilt from the Postgres audit log.
+  the `NEO4J_*` values on Render and in `.env.production`, wait for graph-engine to redeploy, then
+  rebuild Neo4j from the Postgres audit log (run it locally: free Render services have no shell):
+
+  ```bash
+  docker compose -f docker-compose.prod-local.yml run --rm --build ingestion ./main replay
+  ```
+
+  Add `--user <id>` to replay one account. It is safe to repeat: events the graph
+  already has are skipped, and a demo reset is re-applied to the same result.
 - **A Render service is slow on the first request**: it was asleep; the UI says so while it wakes.
 
 ## Settings reference

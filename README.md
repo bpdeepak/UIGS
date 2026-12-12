@@ -11,7 +11,7 @@ A user-centric identity management platform that represents digital identity as 
 | 1 | Foundation (Infrastructure + Ingestion) | ✅ Complete |
 | 2 | Unification (Graph Engine) | ✅ Complete |
 | 2b | Go port + hardening (auth, outbox, Redis) | ✅ Complete |
-| 2c | Deploy (Vercel, Render, managed free tiers) | 🟡 Code done, deploying ([guide](docs/deploy.md)) |
+| 2c | Deploy (Vercel, Render, managed free tiers) | 🟡 [Live](https://uigs.vercel.app), client-IP rate limiting open ([guide](docs/deploy.md)) |
 | 3 | Experience (Frontend Dashboard) | 🟡 Partial |
 | 4 | Intelligence (AI/Privacy Features) | 🔜 Planned |
 
