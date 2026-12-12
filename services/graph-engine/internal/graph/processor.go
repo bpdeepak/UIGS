@@ -14,6 +14,8 @@ type Applier interface {
 	Apply(ctx context.Context, d Decomposition) (ApplyResult, error)
 	// ApplyDecision resolves a conflict; changed is false if it was already resolved or is gone.
 	ApplyDecision(ctx context.Context, userID string, d models.Decision) (changed bool, err error)
+	// ReplaceUserGraph swaps the user's credentials for ds in one transaction.
+	ReplaceUserGraph(ctx context.Context, userID string, ds []Decomposition) ([]ApplyResult, error)
 }
 
 // Hooks are optional callbacks run after an event is applied. Both are
@@ -40,8 +42,11 @@ func NewProcessor(store Applier, hooks Hooks, logger *slog.Logger) *Processor {
 
 // Handle decomposes the event and applies it; it implements consumer.Handler.
 func (p *Processor) Handle(ctx context.Context, msg models.QueueMessage) error {
-	if msg.SourceType == models.SourceTypeDecision {
+	switch msg.SourceType {
+	case models.SourceTypeDecision:
 		return p.handleDecision(ctx, msg)
+	case models.SourceTypeReset:
+		return p.handleReset(ctx, msg)
 	}
 	d, err := Decompose(msg)
 	if err != nil {
@@ -78,6 +83,56 @@ func (p *Processor) handleDecision(ctx context.Context, msg models.QueueMessage)
 	p.logger.Info("decision applied", "event_id", msg.EventID, "user_id", msg.UserID,
 		"conflict_id", d.ConflictID, "changed", changed)
 	return nil
+}
+
+func (p *Processor) handleReset(ctx context.Context, msg models.QueueMessage) error {
+	ds, err := decodeReset(msg)
+	if err != nil {
+		return err
+	}
+	results, err := p.store.ReplaceUserGraph(ctx, msg.UserID, ds)
+	if err != nil {
+		return err
+	}
+	if p.hooks.GraphChanged != nil {
+		p.hooks.GraphChanged(ctx, msg.UserID)
+	}
+	for i, res := range results {
+		if exp := ds[i].Credential.ExpirationDate; exp != "" && p.hooks.CredentialStored != nil {
+			p.hooks.CredentialStored(ctx, msg.UserID, res.CredentialID, exp)
+		}
+	}
+	p.logger.Info("graph reset", "event_id", msg.EventID, "user_id", msg.UserID, "credentials", len(ds))
+	return nil
+}
+
+// decodeReset turns each carried credential into the decomposition its own VC event would have had.
+func decodeReset(msg models.QueueMessage) ([]Decomposition, error) {
+	var r models.Reset
+	raw, err := json.Marshal(msg.Payload)
+	if err == nil {
+		err = json.Unmarshal(raw, &r)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: reset payload: %v", ErrInvalidEvent, err)
+	}
+	if msg.UserID == "" {
+		return nil, fmt.Errorf("%w: reset needs a user", ErrInvalidEvent)
+	}
+	ds := make([]Decomposition, 0, len(r.Credentials))
+	for i, c := range r.Credentials {
+		if c.EventID == "" {
+			return nil, fmt.Errorf("%w: reset credential %d has no event id", ErrInvalidEvent, i)
+		}
+		d, err := Decompose(models.QueueMessage{
+			EventID: c.EventID, UserID: msg.UserID, SourceType: models.SourceTypeVC, Payload: c.Payload, Timestamp: msg.Timestamp,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reset credential %d: %w", i, err)
+		}
+		ds = append(ds, d)
+	}
+	return ds, nil
 }
 
 func decodeDecision(msg models.QueueMessage) (models.Decision, error) {

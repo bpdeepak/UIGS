@@ -132,6 +132,37 @@ func (s *Store) Apply(ctx context.Context, d Decomposition) (ApplyResult, error)
 	return res.(ApplyResult), nil
 }
 
+// ReplaceUserGraph deletes the user's credentials and claims, then applies ds, all
+// in one transaction so readers see either the old graph or the new one.
+func (s *Store) ReplaceUserGraph(ctx context.Context, userID string, ds []Decomposition) ([]ApplyResult, error) {
+	session := s.driver.NewSession(ctx, neo4j.SessionConfig{AccessMode: neo4j.AccessModeWrite})
+	defer session.Close(ctx)
+
+	now := s.now()
+	res, err := session.ExecuteWrite(ctx, func(tx neo4j.ManagedTransaction) (any, error) {
+		if _, err := tx.Run(ctx, `
+			MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(c:Credential)
+			OPTIONAL MATCH (c)-[:SUPPORTS]->(cl:Claim)
+			DETACH DELETE c, cl`,
+			map[string]any{"user_id": userID}); err != nil {
+			return nil, fmt.Errorf("clearing graph: %w", err)
+		}
+		results := make([]ApplyResult, 0, len(ds))
+		for _, d := range ds {
+			r, err := applyTx(ctx, tx, d, now)
+			if err != nil {
+				return nil, err
+			}
+			results = append(results, r)
+		}
+		return results, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("resetting graph of %s: %w", userID, err)
+	}
+	return res.([]ApplyResult), nil
+}
+
 func applyTx(ctx context.Context, tx neo4j.ManagedTransaction, d Decomposition, now time.Time) (ApplyResult, error) {
 	// Decided from the date, not left to the scheduler's next tick, so a replay
 	// builds the same graph however fast it runs.
