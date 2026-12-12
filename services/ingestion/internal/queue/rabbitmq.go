@@ -22,6 +22,8 @@ const (
 	RoutingKey = "identity.new"
 )
 
+const dialTimeout = 5 * time.Second
+
 // ErrNacked means the broker refused to take responsibility for a message.
 var ErrNacked = errors.New("broker nacked message")
 
@@ -36,20 +38,48 @@ type RabbitMQPublisher struct {
 	ch   *amqp.Channel
 }
 
-// NewRabbitMQPublisher connects once up front so misconfiguration fails at startup.
+// NewRabbitMQPublisher rejects a malformed URL but starts even if the broker is
+// unreachable: the outbox keeps events until Publish manages to reconnect.
 func NewRabbitMQPublisher(url string, logger *slog.Logger) (*RabbitMQPublisher, error) {
+	if _, err := amqp.ParseURI(url); err != nil {
+		return nil, fmt.Errorf("RABBITMQ_URL: %w", err)
+	}
 	p := &RabbitMQPublisher{url: url, logger: logger}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := p.connectLocked(); err != nil {
-		return nil, err
+		logger.Warn("RabbitMQ unreachable at startup; events wait in the outbox", "error", err)
+		return p, nil
 	}
 	logger.Info("RabbitMQ publisher initialized", "exchange", ExchangeName, "queue", QueueName)
 	return p, nil
 }
 
+// Ping connects if needed and reports whether the broker is reachable.
+func (p *RabbitMQPublisher) Ping(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ensureConnectedLocked()
+}
+
+func (p *RabbitMQPublisher) ensureConnectedLocked() error {
+	if p.ch != nil && !p.ch.IsClosed() {
+		return nil
+	}
+	p.resetLocked()
+	if err := p.connectLocked(); err != nil {
+		return err
+	}
+	p.logger.Info("RabbitMQ publisher connected")
+	return nil
+}
+
 func (p *RabbitMQPublisher) connectLocked() error {
-	conn, err := amqp.Dial(p.url) // amqps:// URLs get TLS automatically
+	// Bounded dial: callers hold the publish lock, so a dead broker must not stall them for 30 s.
+	conn, err := amqp.DialConfig(p.url, amqp.Config{Dial: amqp.DefaultDial(dialTimeout)}) // amqps:// gets TLS
 	if err != nil {
 		return fmt.Errorf("connecting to RabbitMQ: %w", err)
 	}
@@ -88,12 +118,8 @@ func (p *RabbitMQPublisher) Publish(ctx context.Context, body []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.ch == nil || p.ch.IsClosed() {
-		p.resetLocked()
-		if err := p.connectLocked(); err != nil {
-			return err
-		}
-		p.logger.Info("RabbitMQ publisher reconnected")
+	if err := p.ensureConnectedLocked(); err != nil {
+		return err
 	}
 
 	confirm, err := p.ch.PublishWithDeferredConfirmWithContext(ctx, ExchangeName, RoutingKey, false, false,
