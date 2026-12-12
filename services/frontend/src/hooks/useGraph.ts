@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { gqlRequest, GET_IDENTITY_GRAPH, GET_CONFLICTS, RESOLVE_CONFLICT } from '@/lib/graphql-client';
 import { ApiError } from '@/lib/http';
+import { useLiveConnected } from './useLiveGraph';
 import { toDisputes, toDocuments, toFacts } from '@/lib/identity';
 import type { IdentityGraph, Conflict } from '@/types/graph';
 
@@ -26,21 +27,25 @@ async function resolveOne({ conflictId, claimId }: Choice): Promise<boolean> {
   }
 }
 
+/** Only while live updates are down. */
+const POLL_MS = 30_000;
+
 const NO_CONFLICTS: Conflict[] = [];
 
 export function useGraph() {
   const queryClient = useQueryClient();
+  const live = useLiveConnected();
 
   const graphQuery = useQuery({
     queryKey: ['identity-graph'],
     queryFn: () => gqlRequest<{ identityGraph: IdentityGraph }>(GET_IDENTITY_GRAPH),
-    refetchInterval: 30000,
+    refetchInterval: live ? false : POLL_MS,
   });
 
   const conflictsQuery = useQuery({
     queryKey: ['conflicts'],
     queryFn: () => gqlRequest<{ conflicts: Conflict[] }>(GET_CONFLICTS),
-    refetchInterval: 30000,
+    refetchInterval: live ? false : POLL_MS,
   });
 
   const refetch = () => {

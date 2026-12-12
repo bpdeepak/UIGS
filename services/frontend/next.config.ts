@@ -12,6 +12,7 @@ const nextConfig: NextConfig = {
       // Google sends the browser back here, so its cookies must belong to this origin too.
       { source: '/auth/oidc/:path*', destination: `${ingestionOrigin}/auth/oidc/:path*` },
       { source: '/graphql', destination: `${graphOrigin}/graphql` },
+      { source: '/api/graph/events', destination: `${graphOrigin}/events` },
       { source: '/api/graph/health', destination: `${graphOrigin}/health` },
     ];
   },
