@@ -130,6 +130,14 @@ export function AuthForm({ mode, next, providerError }: AuthFormProps) {
               {pending ? copy.pending : copy.submit}
             </button>
           </form>
+          {mode === 'register' && (
+            <p className="mt-4 text-xs leading-4 text-ink-3">
+              What is stored and how to delete it:{' '}
+              <Link href="/privacy" className="underline underline-offset-2 hover:text-ink">
+                Privacy
+              </Link>
+            </p>
+          )}
           {pending && (
             <div className="mt-3">
               <WakingNotice afterMs={3000} />

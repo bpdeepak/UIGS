@@ -82,9 +82,12 @@ export default function HomePage() {
       </section>
 
       <footer className="border-t border-line">
-        <p className="mx-auto max-w-[1240px] px-5 py-8 text-sm leading-5 text-ink-3 md:px-8">
-          Unified Identity Graph System, an academic project
-        </p>
+        <div className="mx-auto flex max-w-[1240px] flex-wrap justify-between gap-4 px-5 py-8 text-sm leading-5 text-ink-3 md:px-8">
+          <p>Unified Identity Graph System, an academic project</p>
+          <Link href="/privacy" className="rounded-sm underline underline-offset-2 hover:text-ink">
+            Privacy
+          </Link>
+        </div>
       </footer>
     </div>
   );
