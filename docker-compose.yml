@@ -103,11 +103,14 @@ services:
       # Signs graph-engine -> ingestion calls (recording conflict decisions); both must match.
       - INTERNAL_HMAC_SECRET=${INTERNAL_HMAC_SECRET:-dev_only_internal_secret_change_me_0123456789}
       - APP_ENV=development
-      # The dashboard has no login page yet; tokenless requests act as the demo user.
+      # Tokenless requests act as the demo user; set it to false to try the sign-in pages.
       - ALLOW_ANONYMOUS_DEV=${ALLOW_ANONYMOUS_DEV:-true}
       - FRONTEND_URL=http://localhost:${FRONTEND_PORT:-3000}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      # Lets the frontend vouch for visitor IPs (rate limits); must match the frontend's PROXY_SECRET.
+      - PROXY_SECRET=${PROXY_SECRET:-}
+      - CLIENT_IP_HEADER=${CLIENT_IP_HEADER:-}
     ports:
       - "127.0.0.1:${INGESTION_PORT:-8081}:${INGESTION_PORT:-8081}"
     depends_on:

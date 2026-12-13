@@ -47,6 +47,8 @@ type Config struct {
 	// ClientIPHeader is a header the hosting platform overwrites on every request
 	// (e.g. CF-Connecting-IP). Set it only if the platform guarantees that.
 	ClientIPHeader string
+	// ProxySecret proves a request came through the frontend, whose visitor IP is then believed.
+	ProxySecret string
 }
 
 // Load reads the environment and rejects unsafe production settings.
@@ -85,6 +87,7 @@ func Load() (Config, error) {
 		IngestPerMinute:    perMinute,
 		TrustedProxies:     splitList(envx.String("TRUSTED_PROXIES", "")),
 		ClientIPHeader:     envx.String("CLIENT_IP_HEADER", ""),
+		ProxySecret:        envx.String("PROXY_SECRET", ""),
 	}
 	return cfg, cfg.validate()
 }
@@ -97,8 +100,12 @@ func (c Config) validate() error {
 	if c.RedisURL != "" {
 		urls["REDIS_URL"] = c.RedisURL
 	}
+	secrets := map[string]string{"JWT_SECRET": c.JWTSecret, "INTERNAL_HMAC_SECRET": c.InternalSecret}
+	if c.ProxySecret != "" {
+		secrets["PROXY_SECRET"] = c.ProxySecret
+	}
 	var errs []error
-	if err := envx.ValidateProduction(c.AppEnv, map[string]string{"JWT_SECRET": c.JWTSecret, "INTERNAL_HMAC_SECRET": c.InternalSecret}, urls); err != nil {
+	if err := envx.ValidateProduction(c.AppEnv, secrets, urls); err != nil {
 		errs = append(errs, err)
 	}
 	if c.AllowAnonymous {

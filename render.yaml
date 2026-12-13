@@ -40,6 +40,12 @@ services:
         sync: false
       - key: CORS_ALLOWED_ORIGINS
         sync: false
+      # Render's Cloudflare layer overwrites this header, so direct callers can't fake their IP.
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
+      # Same value as PROXY_SECRET on Vercel: lets the frontend vouch for visitor IPs.
+      - key: PROXY_SECRET
+        sync: false
 
   - type: web
     name: uigs-graph-engine

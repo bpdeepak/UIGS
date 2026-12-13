@@ -11,8 +11,8 @@ A user-centric identity management platform that represents digital identity as 
 | 1 | Foundation (Infrastructure + Ingestion) | ✅ Complete |
 | 2 | Unification (Graph Engine) | ✅ Complete |
 | 2b | Go port + hardening (auth, outbox, Redis) | ✅ Complete |
-| 2c | Deploy (Vercel, Render, managed free tiers) | 🟡 Code done, deploying ([guide](docs/deploy.md)) |
-| 3 | Experience (Frontend Dashboard) | 🟡 Partial |
+| 2c | Deploy (Vercel, Render, managed free tiers) | ✅ [Live](https://uigs.vercel.app) ([guide](docs/deploy.md)) |
+| 3 | Experience (sign-in, live updates, masking, activity, tests) | ✅ Complete |
 | 4 | Intelligence (AI/Privacy Features) | 🔜 Planned |
 
 ## 🚀 Quick Start
@@ -210,6 +210,7 @@ port to `127.0.0.1`.
 | `MANUAL_PROCESSING` | graph engine | Enables `processPendingEvents` and `/process` (dev only, max 100 per call) |
 | `TRUSTED_PROXIES` | ingestion | Comma-separated proxy IPs/CIDRs whose `X-Forwarded-For` is believed; empty by default |
 | `CLIENT_IP_HEADER` | ingestion | Header the host overwrites with the real client IP (set only if the platform guarantees it) |
+| `PROXY_SECRET` | ingestion, frontend | Shared secret that lets the frontend vouch for the visitor IP it forwards (see `docs/deploy.md`) |
 
 Credentials carry `source_type` and `issuer_verified` (true only for Google
 sign-in events). Uploaded VCs may not use a sign-in provider's issuer or the
