@@ -17,6 +17,7 @@ type fakeApplier struct {
 	gotUser    string
 	gotDecided models.Decision
 	gotLink    models.LinkDecision
+	links      []models.LinkDecision
 	linkErr    error
 	replaceErr error
 	replaced   []Decomposition
@@ -45,6 +46,7 @@ func (f *fakeApplier) ApplyDecision(_ context.Context, userID string, d models.D
 
 func (f *fakeApplier) ApplyLinkDecision(_ context.Context, userID string, d models.LinkDecision) (bool, error) {
 	f.gotUser, f.gotLink = userID, d
+	f.links = append(f.links, d)
 	return f.changed, f.linkErr
 }
 
@@ -205,6 +207,36 @@ func TestProcessor_Reset(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("replays the answers the user already gave", func(t *testing.T) {
+		store := &fakeApplier{changed: true}
+		msg := resetMessage(resetCredential("e1", ""))
+		msg.Payload["links"] = []any{
+			map[string]any{"source_id": "cred-a", "target_id": "cred-b", "confirmed": true},
+			map[string]any{"source_id": "cred-a", "target_id": "cred-c", "confirmed": false},
+		}
+		if err := NewProcessor(store, Hooks{}, quiet).Handle(context.Background(), msg); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.links) != 2 {
+			t.Fatalf("replayed %d answers, want 2", len(store.links))
+		}
+		if !store.links[0].Confirmed || store.links[1].Confirmed {
+			t.Errorf("replayed %+v, want the answers as they were given", store.links)
+		}
+	})
+
+	t.Run("a reset link that names no pair is permanent", func(t *testing.T) {
+		msg := resetMessage(resetCredential("e1", ""))
+		msg.Payload["links"] = []any{map[string]any{"source_id": "cred-a", "confirmed": true}}
+		store := &fakeApplier{}
+		if err := NewProcessor(store, Hooks{}, quiet).Handle(context.Background(), msg); !errors.Is(err, ErrInvalidEvent) {
+			t.Fatalf("Handle error = %v, want ErrInvalidEvent", err)
+		}
+		if len(store.replaced) != 0 {
+			t.Error("the graph was replaced for an invalid reset")
+		}
+	})
 
 	t.Run("store failure is retried", func(t *testing.T) {
 		storeDown := errors.New("neo4j down")

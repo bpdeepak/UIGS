@@ -22,9 +22,13 @@ const (
 )
 
 // Reset is the payload of a RESET event. Each credential keeps its own event id
-// so graph ids derived from it are the same when the event is replayed.
+// so graph ids derived from it are the same when the event is replayed. Links
+// carries the answers the user has already given, because a rebuild drops the edges
+// those answers became: without them the decided pairs come back as suggestions the
+// user can never answer again.
 type Reset struct {
 	Credentials []ResetCredential `json:"credentials"`
+	Links       []LinkDecision    `json:"links,omitempty"`
 }
 
 // ResetCredential is one credential inside a Reset.

@@ -41,3 +41,27 @@ func (r *PostgresRepository) CreateLinkDecision(ctx context.Context, event *mode
 		return nil
 	})
 }
+
+// ListLinkDecisions returns every answer recorded for a user, in the order they were
+// given. A reset replays them into the rebuilt graph.
+func (r *PostgresRepository) ListLinkDecisions(ctx context.Context, userID string) ([]shared.LinkDecision, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT source_id, target_id, confirmed FROM link_decisions
+		WHERE user_id = $1 ORDER BY created_at`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listing link decisions: %w", err)
+	}
+	defer rows.Close()
+	var out []shared.LinkDecision
+	for rows.Next() {
+		var d shared.LinkDecision
+		if err := rows.Scan(&d.SourceID, &d.TargetID, &d.Confirmed); err != nil {
+			return nil, fmt.Errorf("scanning link decision: %w", err)
+		}
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("listing link decisions: %w", err)
+	}
+	return out, nil
+}

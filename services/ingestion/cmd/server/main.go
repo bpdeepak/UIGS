@@ -160,7 +160,7 @@ func run(logger *slog.Logger) error {
 	if demoID != "" {
 		// Called by the nightly GitHub workflow, which signs with the same secret.
 		router.POST("/internal/v1/demo/reset", auth.RequireService(serviceKey, nil),
-			handlers.NewDemoResetHandler(repo, relay, demoID, logger).Reset)
+			handlers.NewDemoResetHandler(repo, repo, relay, demoID, logger).Reset)
 	}
 
 	oidcH, err := handlers.NewOIDCHandler(ctx, handlers.OIDCConfig{

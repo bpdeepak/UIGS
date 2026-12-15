@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -15,9 +16,20 @@ import (
 // maxResetCredentials bounds one reset; the demo seeds a handful.
 const maxResetCredentials = 20
 
+// maxReplayedLinks bounds the answers carried into one reset, so a reset event stays
+// a small message. The demo user gives a handful of answers.
+const maxReplayedLinks = 200
+
+// LinkDecisions lists the answers already recorded for a user. *repository.PostgresRepository
+// implements it.
+type LinkDecisions interface {
+	ListLinkDecisions(ctx context.Context, userID string) ([]shared.LinkDecision, error)
+}
+
 // DemoResetHandler replaces the demo account's graph with a fresh set of credentials.
 type DemoResetHandler struct {
 	store      EventStore
+	links      LinkDecisions
 	relay      Kicker
 	demoUserID string
 	logger     *slog.Logger
@@ -25,8 +37,8 @@ type DemoResetHandler struct {
 }
 
 // NewDemoResetHandler wires the handler; mount it behind auth.RequireService only.
-func NewDemoResetHandler(store EventStore, relay Kicker, demoUserID string, logger *slog.Logger) *DemoResetHandler {
-	return &DemoResetHandler{store: store, relay: relay, demoUserID: demoUserID, logger: logger, now: time.Now}
+func NewDemoResetHandler(store EventStore, links LinkDecisions, relay Kicker, demoUserID string, logger *slog.Logger) *DemoResetHandler {
+	return &DemoResetHandler{store: store, links: links, relay: relay, demoUserID: demoUserID, logger: logger, now: time.Now}
 }
 
 type resetRequest struct {
@@ -52,6 +64,20 @@ func (h *DemoResetHandler) Reset(c *gin.Context) {
 	reset := shared.Reset{Credentials: make([]shared.ResetCredential, len(req.Credentials))}
 	for i, cred := range req.Credentials {
 		reset.Credentials[i] = shared.ResetCredential{EventID: uuid.NewString(), Payload: cred}
+	}
+	// The answers the user already gave travel with the reset: a rebuilt graph starts
+	// with no edges, and a decided pair without its edge is suggested again and can
+	// never be answered a second time.
+	if h.links != nil {
+		decided, err := h.links.ListLinkDecisions(c.Request.Context(), h.demoUserID)
+		if err != nil {
+			h.fail(c, "listing link decisions for the reset", err)
+			return
+		}
+		if len(decided) > maxReplayedLinks {
+			decided = decided[:maxReplayedLinks]
+		}
+		reset.Links = decided
 	}
 	raw, err := json.Marshal(reset)
 	if err != nil {
@@ -81,8 +107,9 @@ func (h *DemoResetHandler) Reset(c *gin.Context) {
 		return
 	}
 	h.relay.Kick()
-	h.logger.Info("demo reset recorded", "event_id", event.EventID, "credentials", len(reset.Credentials))
-	c.JSON(http.StatusCreated, gin.H{"event_id": event.EventID, "credentials": len(reset.Credentials)})
+	h.logger.Info("demo reset recorded", "event_id", event.EventID, "credentials", len(reset.Credentials),
+		"links", len(reset.Links))
+	c.JSON(http.StatusCreated, gin.H{"event_id": event.EventID, "credentials": len(reset.Credentials), "links": len(reset.Links)})
 }
 
 func (h *DemoResetHandler) fail(c *gin.Context, what string, err error) {
