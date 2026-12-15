@@ -50,6 +50,26 @@ jobs:
             echo "::endgroup::"
           done
 
+  intelligence:
+    name: Intelligence (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: services/intelligence/requirements-dev.txt
+      - run: pip install -r services/intelligence/requirements-dev.txt
+      - name: pytest
+        run: python -m pytest services/intelligence -q
+      # The committed contract is what graph-engine codes against, so a change that
+      # alters the API has to show up as a diff.
+      - name: the OpenAPI contract matches the app
+        run: |
+          python services/intelligence/scripts/export_openapi.py
+          git diff --exit-code -- api/openapi
+
   frontend:
     name: Frontend (lint, test, build)
     runs-on: ubuntu-latest

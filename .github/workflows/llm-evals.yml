@@ -1,0 +1,33 @@
+name: LLM evals
+
+# Weekly, not per push: every question spends free-tier quota, and a model's wording
+# can change without any code change. The eval set asserts what must not drift: the
+# answer stays grounded in the context sent, and a proposal never names a conflict
+# the context does not contain.
+on:
+  schedule:
+    - cron: "0 4 * * 1" # Mondays 09:30 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: services/intelligence/requirements.txt
+      - run: pip install -r services/intelligence/requirements.txt
+      - name: run the eval set
+        env:
+          GROQ_API_KEY: ${{ secrets.UIGS_GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.UIGS_GEMINI_API_KEY }}
+        # Without a key the run says so and passes: the scorer needs no model, and a
+        # missing secret must not look like a regression.
+        run: python services/intelligence/evals/run.py

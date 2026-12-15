@@ -2,7 +2,7 @@
 # UIGS Makefile - Unified Identity Graph System
 # ============================================================================
 
-.PHONY: help up down logs build test clean dev frontend graph-engine replay rebuild-graph login-demo prod-local-up prod-local-down smoke
+.PHONY: help up down logs build test test-python train-links links clean dev frontend graph-engine replay rebuild-graph login-demo prod-local-up prod-local-down smoke
 
 # Default target
 help:
@@ -27,6 +27,9 @@ help:
 	@echo "  make logs-graph-engine  - View graph engine logs"
 	@echo "  make logs-frontend      - View frontend logs"
 	@echo "  make test-graphql       - Test GraphQL queries"
+	@echo "  make test-python        - Run the intelligence service's tests"
+	@echo "  make train-links        - Retrain the link scorer and log its metrics"
+	@echo "  make links              - Ask for link suggestions over GraphQL"
 	@echo "  make process            - Process pending queue messages"
 	@echo "  make replay             - Re-publish every stored event to the graph engine"
 	@echo "  make rebuild-graph      - Wipe Neo4j and rebuild it from the Postgres audit log"
@@ -86,8 +89,17 @@ dev:
 	@echo ""
 
 # Run all tests
-test: test-go
+test: test-go test-python
 	@echo "All tests completed"
+
+# The intelligence service's tests: pure Python, no containers needed.
+test-python:
+	@echo "Running intelligence tests..."
+	cd services/intelligence && python -m pytest -q
+
+# Retrain the link scorer offline; the model file is what ships.
+train-links:
+	cd services/intelligence && python -m training.train --out model/links-v1.json
 
 # End-to-end checks against the running stack (make up first). Stops and restarts RabbitMQ.
 test-e2e:
@@ -145,6 +157,12 @@ test-graphql:
 		-H "Content-Type: application/json" \
 		-d '{"query":"{ conflicts { attribute claimAValue claimBValue } }"}' | jq .
 	@echo ""
+
+# Phase 4: suggested links between the caller's credentials
+links:
+	@curl -s -X POST http://localhost:8082/graphql \
+		-H "Content-Type: application/json" \
+		-d '{"query":"{ linkSuggestions(limit: 5) { pairId score contributions { feature weight } } }"}' | jq .
 
 # Process pending queue messages
 process:

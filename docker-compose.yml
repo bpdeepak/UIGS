@@ -140,6 +140,10 @@ services:
       - JWT_SECRET=${JWT_SECRET:-dev_only_jwt_secret_change_me_0123456789}
       - INTERNAL_HMAC_SECRET=${INTERNAL_HMAC_SECRET:-dev_only_internal_secret_change_me_0123456789}
       - INGESTION_INTERNAL_URL=http://ingestion:${INGESTION_PORT:-8081}
+      # Phase 4 scorer and assistant. Without it both features stay off.
+      - INTELLIGENCE_URL=http://intelligence:${INTELLIGENCE_PORT:-8083}
+      - LINK_THRESHOLD=${LINK_THRESHOLD:-0.6}
+      - ASSISTANT_DAILY_QUOTA=${ASSISTANT_DAILY_QUOTA:-20}
       - APP_ENV=development
       - ALLOW_ANONYMOUS_DEV=${ALLOW_ANONYMOUS_DEV:-true}
       - FRONTEND_URL=http://localhost:${FRONTEND_PORT:-3000}
@@ -152,6 +156,28 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - uigs-network
+    restart: unless-stopped
+
+  # Intelligence (Python) - Phase 4: link scoring and the identity assistant
+  intelligence:
+    build:
+      context: .
+      dockerfile: services/intelligence/Dockerfile
+    container_name: uigs-intelligence
+    environment:
+      - PORT=${INTELLIGENCE_PORT:-8083}
+      - APP_ENV=development
+      - INTERNAL_HMAC_SECRET=${INTERNAL_HMAC_SECRET:-dev_only_internal_secret_change_me_0123456789}
+      - LINK_MODEL_PATH=/app/model/links-v1.json
+      - LINK_THRESHOLD=${LINK_THRESHOLD:-0.6}
+      # Optional: without a key the assistant reports itself as disabled and link
+      # scoring still works.
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    ports:
+      - "127.0.0.1:${INTELLIGENCE_PORT:-8083}:${INTELLIGENCE_PORT:-8083}"
     networks:
       - uigs-network
     restart: unless-stopped
