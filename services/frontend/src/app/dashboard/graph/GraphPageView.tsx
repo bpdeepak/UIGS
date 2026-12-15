@@ -26,7 +26,7 @@ export function GraphPageView() {
       <div className="flex min-h-0 flex-1 flex-col border-t border-line bg-surface">
         {refreshError && (
           <p role="alert" className="mx-5 mt-4 rounded-lg bg-stamp-wash px-4 py-3 text-sm leading-5 text-stamp md:mx-8">
-            Could not refresh: {refreshError.message}. The graph below is from your last successful check.
+            Could not refresh: {refreshError.message.replace(/\.$/, '')}. The graph below is from your last successful check.
           </p>
         )}
         {isLoading ? (

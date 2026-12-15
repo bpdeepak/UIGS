@@ -26,7 +26,7 @@ export function DashboardView() {
 
       {refreshError && (
         <p role="alert" className="mt-4 rounded-lg bg-stamp-wash px-4 py-3 text-sm leading-5 text-stamp">
-          Could not refresh: {refreshError.message}. Everything below is from your last successful check.
+          Could not refresh: {refreshError.message.replace(/\.$/, '')}. Everything below is from your last successful check.
         </p>
       )}
 
