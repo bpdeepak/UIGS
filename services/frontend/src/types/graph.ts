@@ -39,11 +39,21 @@ export interface Conflict {
   claimBValue: string;
 }
 
+/** One signal's share of a link score: the feature, its value for the pair, and its signed weight. */
+export interface LinkContribution {
+  feature: string;
+  value: number;
+  weight: number;
+}
+
+/** A pair of the caller's credentials the scorer thinks may describe the same person. */
 export interface LinkSuggestion {
+  pairId: string;
   sourceId: string;
   targetId: string;
-  confidence: number;
-  sharedAttributes: string[];
+  /** Probability that both credentials describe the same person, 0 to 1. */
+  score: number;
+  contributions: LinkContribution[];
 }
 
 export interface ProcessingResult {

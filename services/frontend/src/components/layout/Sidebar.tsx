@@ -4,17 +4,31 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Eye, EyeOff, FilePlus2, GitCompareArrows, History, LayoutDashboard, LogOut, Menu, Network, X } from 'lucide-react';
+import {
+  Eye,
+  EyeOff,
+  FilePlus2,
+  GitCompareArrows,
+  History,
+  LayoutDashboard,
+  Link2,
+  LogOut,
+  Menu,
+  Network,
+  X,
+} from 'lucide-react';
 import { usePrivacy } from '@/components/privacy/Privacy';
 import clsx from 'clsx';
 import { fetchMe, signOut } from '@/lib/api-client';
 import { useGraph } from '@/hooks/useGraph';
 import { Logo } from '@/components/ui/Logo';
+import { ThemeToggle } from '@/components/theme/ThemeToggle';
 
 const navItems = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/dashboard/graph', label: 'Identity graph', icon: Network },
   { href: '/dashboard/conflicts', label: 'Conflicts', icon: GitCompareArrows },
+  { href: '/dashboard/suggestions', label: 'Suggestions', icon: Link2 },
   { href: '/dashboard/upload', label: 'Add credential', icon: FilePlus2 },
   { href: '/dashboard/activity', label: 'Activity', icon: History },
 ];
@@ -63,7 +77,7 @@ export function Sidebar() {
                     : 'text-ink-2 hover:bg-raised hover:text-ink',
                 )}
               >
-                <Icon aria-hidden size={18} strokeWidth={1.5} className={active ? 'text-accent' : 'text-ink-3'} />
+                <Icon aria-hidden size={18} strokeWidth={1.5} className={active ? 'text-accent-ink' : 'text-ink-3'} />
                 <span className="flex-1">{label}</span>
                 {href === '/dashboard/conflicts' && disputes.length > 0 && (
                   <span className="pr-1 font-mono text-xs font-medium text-stamp tabular-nums">
@@ -77,6 +91,7 @@ export function Sidebar() {
         </nav>
 
         <div className="mt-auto p-3 max-md:mt-3 max-md:border-t max-md:border-line">
+          <ThemeToggle className="mb-2" />
           <button
             onClick={() => setRevealed(!revealed)}
             aria-pressed={revealed}

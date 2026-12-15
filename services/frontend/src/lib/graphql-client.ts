@@ -57,3 +57,31 @@ export const RESOLVE_CONFLICT = `
     resolveConflict(conflictId: $conflictId, preferredClaimId: $preferredClaimId)
   }
 `;
+
+export const GET_LINK_SUGGESTIONS = `
+  query GetLinkSuggestions($limit: Int) {
+    linkSuggestions(limit: $limit) {
+      pairId
+      sourceId
+      targetId
+      score
+      contributions {
+        feature
+        value
+        weight
+      }
+    }
+  }
+`;
+
+export const CONFIRM_LINK = `
+  mutation ConfirmLink($sourceId: ID!, $targetId: ID!) {
+    confirmLink(sourceId: $sourceId, targetId: $targetId)
+  }
+`;
+
+export const REJECT_LINK = `
+  mutation RejectLink($sourceId: ID!, $targetId: ID!) {
+    rejectLink(sourceId: $sourceId, targetId: $targetId)
+  }
+`;
