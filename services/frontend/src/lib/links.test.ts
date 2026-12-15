@@ -80,11 +80,12 @@ describe('reasons', () => {
 });
 
 describe('score helpers', () => {
-  it('puts the score in words at the threshold the engine uses', () => {
-    expect(scoreLabel(0.95)).toBe('Very likely the same person');
-    expect(scoreLabel(0.8)).toBe('Likely the same person');
-    expect(scoreLabel(0.61)).toBe('Possibly the same person');
-    expect(scoreLabel(0.59)).toBe('Probably not the same person');
+  it('describes the score without deciding whether to show the pair', () => {
+    expect(scoreLabel(0.97)).toBe('Very strong match');
+    expect(scoreLabel(0.9)).toBe('Strong match');
+    expect(scoreLabel(0.75)).toBe('Likely match');
+    // Below the engine's threshold, and still shown: the engine decided to send it.
+    expect(scoreLabel(0.42)).toBe('Weak match');
   });
 
   it('rounds the score to a whole percentage', () => {

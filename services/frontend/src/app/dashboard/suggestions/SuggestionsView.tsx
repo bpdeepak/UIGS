@@ -64,8 +64,10 @@ export function SuggestionsView() {
             </button>
           }
         >
-          No two credentials in your graph look like the same person right now. Scoring runs in a service that sleeps when
-          nobody is using it, so an empty list can also mean it is waking up.
+          Nothing in your graph has enough in common to suggest yet. A pair is only offered when the scorer is confident
+          and two independent facts agree, such as a name and a date of birth, so thin matches are held back rather than
+          shown for you to reject. Scoring also runs in a service that sleeps when nobody is using it, so an empty list
+          can mean it is waking up.
         </EmptyState>
       ) : (
         <div className="mt-8 max-w-4xl space-y-6">

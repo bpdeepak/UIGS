@@ -24,9 +24,6 @@ export interface Reason {
 
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 
-/** The graph engine's threshold for suggesting a pair at all (LINK_THRESHOLD, default 0.6). */
-export const SUGGESTION_THRESHOLD = 0.6;
-
 /**
  * Every feature the scorer can explain, as a label and a sentence.
  * A feature the app does not know is still shown, under its raw name.
@@ -110,12 +107,19 @@ export function reasons(suggestion: LinkSuggestion): { supports: Reason[]; again
   };
 }
 
-/** How sure the scorer is, in words. */
+/**
+ * How strong the evidence is, in words.
+ *
+ * These are descriptions, not a cutoff. Whether a pair is worth suggesting at all
+ * is the scorer's decision: it applies the threshold and holds back pairs whose
+ * evidence is thin, so anything that arrives here already passed. Re-checking a
+ * number in the browser would put the pairs it held back straight back on screen.
+ */
 export function scoreLabel(score: number): string {
-  if (score >= 0.9) return 'Very likely the same person';
-  if (score >= 0.75) return 'Likely the same person';
-  if (score >= SUGGESTION_THRESHOLD) return 'Possibly the same person';
-  return 'Probably not the same person';
+  if (score >= 0.95) return 'Very strong match';
+  if (score >= 0.85) return 'Strong match';
+  if (score >= 0.7) return 'Likely match';
+  return 'Weak match';
 }
 
 /** The score as a whole percentage, for the number shown beside the bar. */

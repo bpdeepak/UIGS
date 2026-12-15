@@ -46,7 +46,7 @@ describe('SuggestionsView', () => {
     renderInDashboard(<SuggestionsView />);
 
     expect(await screen.findByText('93%')).toBeTruthy();
-    expect(screen.getByText('Very likely the same person')).toBeTruthy();
+    expect(screen.getByText('Strong match')).toBeTruthy();
     expect(screen.getByText('Exactly the same name')).toBeTruthy();
     expect(screen.getByText(/Counts against: different email addresses/)).toBeTruthy();
     expect(screen.getByText('1 pair of your credentials may describe the same person')).toBeTruthy();
