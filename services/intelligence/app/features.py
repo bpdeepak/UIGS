@@ -140,7 +140,11 @@ def features(left: Side, right: Side) -> dict[str, float]:
 
 def vector(left: Side, right: Side) -> list[float]:
     """The feature values in FEATURE_NAMES order, ready for the model."""
-    got = features(left, right)
+    return vector_from(features(left, right))
+
+
+def vector_from(got: dict[str, float]) -> list[float]:
+    """The same order from features already extracted, so a caller can reuse them."""
     return [got[name] for name in FEATURE_NAMES]
 
 

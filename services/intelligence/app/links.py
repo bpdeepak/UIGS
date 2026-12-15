@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 
+from app import corroboration
 from app.model import LinkModel
 from app.schemas import Pair, Score
 
@@ -40,13 +41,23 @@ class LinkService:
             logger.warning("dropping %d pairs beyond the limit of %d", len(pairs) - len(kept), self._max_pairs)
         out: list[Score] = []
         for pair in kept:
-            raw, contributions = self._model.score(pair.left, pair.right)
+            raw, contributions, values = self._model.score_with_features(pair.left, pair.right)
             score = clamp(raw)
+            # A score clears the threshold and says nothing checkable about why. A pair
+            # with one kind of evidence is held back, not shown low: the prevalence
+            # measurement says a thin pair that fires is right about half the time.
+            suggested = score >= cutoff and corroboration.corroborated(values)
+            if score >= cutoff and not suggested:
+                logger.info(
+                    "holding back a thin pair",
+                    extra={"pair_id": pair.pair_id, "score": round(score, 4),
+                           "signals": sorted(corroboration.agreeing_signals(values))},
+                )
             out.append(
                 Score(
                     pair_id=pair.pair_id,
                     score=round(score, 4),
-                    above_threshold=score >= cutoff,
+                    above_threshold=suggested,
                     contributions=contributions,
                 )
             )

@@ -142,7 +142,10 @@ func Pairs(candidates []LinkCandidate) []models.LinkPair {
 
 // Suggestions keeps the pairs that scored at or above threshold, best first, and
 // returns at most limit of them. Scores for pairs the caller did not send are ignored.
-func Suggestions(scores []models.LinkScore, candidates []LinkCandidate, threshold float64, limit int) []LinkSuggestion {
+// Suggestions keeps the pairs the scorer marked as worth suggesting. The scorer owns
+// that decision: it also holds back pairs whose evidence is thin, and re-applying the
+// threshold here would put them back.
+func Suggestions(scores []models.LinkScore, candidates []LinkCandidate, limit int) []LinkSuggestion {
 	byID := make(map[string]LinkCandidate, len(candidates))
 	for _, c := range candidates {
 		byID[c.PairID] = c
@@ -150,7 +153,7 @@ func Suggestions(scores []models.LinkScore, candidates []LinkCandidate, threshol
 	out := make([]LinkSuggestion, 0, len(scores))
 	for _, score := range scores {
 		candidate, ok := byID[score.PairID]
-		if !ok || score.Score < threshold {
+		if !ok || !score.AboveThreshold {
 			continue
 		}
 		out = append(out, LinkSuggestion{

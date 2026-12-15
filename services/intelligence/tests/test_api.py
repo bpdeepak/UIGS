@@ -47,12 +47,14 @@ def post(client: TestClient, path: str, payload: dict, secret: str | None = None
     return client.post(path, content=body, headers=headers)
 
 
+# Two agreeing facts, so the pair is corroborated and really is suggested: an email
+# on its own scores 1.0 and is held back.
 SCORE_BODY = {
     "pairs": [
         {
             "pair_id": "p1",
-            "left": {"attributes": {"email": "a@example.com"}, "issuer": "did:web:a", "issuance_date": "2024-01-01"},
-            "right": {"attributes": {"email": "a@example.com"}, "issuer": "did:web:b", "issuance_date": "2024-02-01"},
+            "left": {"attributes": {"email": "a@example.com", "name": "Asha Menon"}, "issuer": "did:web:a", "issuance_date": "2024-01-01"},
+            "right": {"attributes": {"email": "a@example.com", "name": "Asha Menon"}, "issuer": "did:web:b", "issuance_date": "2024-02-01"},
         }
     ]
 }
@@ -180,3 +182,29 @@ def test_a_body_just_under_the_cap_still_reaches_the_signature_check(client, set
     payload = {"pairs": [{"pair_id": "p" * 1000, **SCORE_BODY["pairs"][0]}]}
     assert post(client, "/v1/links/score", payload, secret=settings.hmac_secret).status_code == 200
     assert post(client, "/v1/links/score", payload).status_code == 401
+
+
+def test_a_high_score_on_one_signal_is_held_back(client, settings):
+    # The same email and nothing else: the baseline divides by the weight the two
+    # documents share, so this scores 1.0. One fact is not corroboration, so the
+    # pair must not be suggested.
+    body = {
+        "pairs": [
+            {
+                "pair_id": "email-only",
+                "left": {"attributes": {"email": "a@example.com"}, "issuer": "did:web:a", "issuance_date": "2024-01-01"},
+                "right": {"attributes": {"email": "a@example.com"}, "issuer": "did:web:b", "issuance_date": "2024-02-01"},
+            },
+            {
+                "pair_id": "name-and-email",
+                "left": {"attributes": {"email": "b@example.com", "name": "Asha Menon"}, "issuer": "did:web:a", "issuance_date": "2024-01-01"},
+                "right": {"attributes": {"email": "b@example.com", "name": "Asha Menon"}, "issuer": "did:web:b", "issuance_date": "2024-02-01"},
+            },
+        ]
+    }
+    response = post(client, "/v1/links/score", body, secret=settings.hmac_secret)
+    assert response.status_code == 200
+    scores = {score["pair_id"]: score for score in response.json()["scores"]}
+    assert scores["email-only"]["score"] == 1.0
+    assert scores["email-only"]["above_threshold"] is False
+    assert scores["name-and-email"]["above_threshold"] is True

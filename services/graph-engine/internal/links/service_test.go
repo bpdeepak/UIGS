@@ -107,7 +107,7 @@ func sharedCredentials() []graph.LinkableCredential {
 func TestSuggest_ScoresWritesAndReturnsTheBest(t *testing.T) {
 	store := &fakeStore{creds: sharedCredentials()}
 	scorer := &fakeScorer{result: intelclient.ScoreResult{Model: "xgboost", Scores: []models.LinkScore{
-		{PairID: graph.LinkPairID("c1", "c2"), Score: 0.93, Contributions: []models.LinkContribution{{Feature: "email_match", Value: 1, Weight: 1}}},
+		{PairID: graph.LinkPairID("c1", "c2"), Score: 0.93, AboveThreshold: true, Contributions: []models.LinkContribution{{Feature: "email_match", Value: 1, Weight: 1}}},
 	}}}
 	service := New(store, scorer, nil, nil, Config{Threshold: 0.6}, quietLogger())
 
@@ -240,7 +240,7 @@ func TestSuggest_StoresABoundedList(t *testing.T) {
 		creds = append(creds, graph.LinkableCredential{ID: fmt.Sprintf("c%02d", i), Attributes: map[string]string{"email": "same@example.com"}})
 	}
 	for i := 0; i < 80; i++ {
-		scores = append(scores, models.LinkScore{PairID: fmt.Sprintf("p%02d", i), Score: 0.9})
+		scores = append(scores, models.LinkScore{PairID: fmt.Sprintf("p%02d", i), Score: 0.9, AboveThreshold: true})
 	}
 	store := &fakeStore{creds: creds}
 	cache := &fakeCache{}

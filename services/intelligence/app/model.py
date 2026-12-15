@@ -11,7 +11,7 @@ import logging
 import math
 
 from app import baseline, explain
-from app.features import FEATURE_NAMES, Side, features, vector
+from app.features import FEATURE_NAMES, Side, features, vector_from
 from app.schemas import Contribution
 
 logger = logging.getLogger(__name__)
@@ -36,18 +36,29 @@ class LinkModel:
 
     def score(self, left: Side, right: Side) -> tuple[float, list[Contribution]]:
         """Return the probability that both credentials describe the same person."""
+        score, contributions, _ = self.score_with_features(left, right)
+        return score, contributions
+
+    def score_with_features(
+        self, left: Side, right: Side
+    ) -> tuple[float, list[Contribution], dict[str, float]]:
+        """Score a pair and return the features it was scored on.
+
+        The caller applies rules (corroboration) to the same numbers the score came
+        from, instead of extracting them a second time and risking a disagreement.
+        """
         values = features(left, right)
         if self._booster is None:
             score, shares = baseline.score(left, right, values)
-            return score, explain.from_baseline(values, shares)
-        score, shap = self._predict(left, right)
-        return score, explain.from_model(values, shap)
+            return score, explain.from_baseline(values, shares), values
+        score, shap = self._predict(values)
+        return score, explain.from_model(values, shap), values
 
-    def _predict(self, left: Side, right: Side) -> tuple[float, dict[str, float]]:
+    def _predict(self, values: dict[str, float]) -> tuple[float, dict[str, float]]:
         # Imported here so the baseline path never pays for loading xgboost.
         import xgboost as xgb
 
-        matrix = xgb.DMatrix([vector(left, right)], feature_names=list(FEATURE_NAMES))
+        matrix = xgb.DMatrix([vector_from(values)], feature_names=list(FEATURE_NAMES))
         contribs = self._booster.predict(matrix, pred_contribs=True)[0]
         margin = float(sum(float(c) for c in contribs))
         shap = {name: float(c) for name, c in zip(FEATURE_NAMES, contribs[:-1])}

@@ -98,16 +98,16 @@ func TestSuggestions(t *testing.T) {
 		{PairID: "p3", SourceID: "c2", TargetID: "c3"},
 	}
 	scores := []models.LinkScore{
-		{PairID: "p1", Score: 0.7, Contributions: []models.LinkContribution{{Feature: "email_match", Weight: 1}}},
-		{PairID: "p2", Score: 0.9},
+		{PairID: "p1", Score: 0.7, AboveThreshold: true, Contributions: []models.LinkContribution{{Feature: "email_match", Weight: 1}}},
+		{PairID: "p2", Score: 0.9, AboveThreshold: true},
 		{PairID: "p3", Score: 0.2},
-		{PairID: "unknown", Score: 1},
+		{PairID: "unknown", Score: 1, AboveThreshold: true},
 	}
 
-	got := Suggestions(scores, candidates, 0.6, 0)
+	got := Suggestions(scores, candidates, 0)
 
 	if len(got) != 2 {
-		t.Fatalf("suggestions = %+v, want the two above 0.6", got)
+		t.Fatalf("suggestions = %+v, want the two the scorer marked", got)
 	}
 	if got[0].PairID != "p2" || got[1].PairID != "p1" {
 		t.Errorf("order = %s,%s, want best first", got[0].PairID, got[1].PairID)
@@ -118,8 +118,18 @@ func TestSuggestions(t *testing.T) {
 	if len(got[1].Contributions) != 1 {
 		t.Error("the explanation must survive")
 	}
-	if limited := Suggestions(scores, candidates, 0.6, 1); len(limited) != 1 || limited[0].PairID != "p2" {
+	if limited := Suggestions(scores, candidates, 1); len(limited) != 1 || limited[0].PairID != "p2" {
 		t.Errorf("limit = %+v, want only the best pair", limited)
+	}
+}
+
+func TestSuggestions_HonoursAPairTheScorerHeldBack(t *testing.T) {
+	// A high score with thin evidence is held back by the scorer. Re-applying the
+	// threshold here would put it back on the panel.
+	candidates := []LinkCandidate{{PairID: "p1", SourceID: "c1", TargetID: "c2"}}
+	scores := []models.LinkScore{{PairID: "p1", Score: 0.95, AboveThreshold: false}}
+	if got := Suggestions(scores, candidates, 0); len(got) != 0 {
+		t.Fatalf("suggestions = %+v, want none: the scorer held the pair back", got)
 	}
 }
 

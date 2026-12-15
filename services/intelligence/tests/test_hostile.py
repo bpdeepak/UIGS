@@ -51,9 +51,11 @@ def test_a_corrupt_model_file_is_refused(tmp_path: Path):
 
 def test_a_threshold_of_zero_is_a_real_request():
     # 0.0 is falsy; the service must still honour it rather than fall back to 0.6.
+    # The pair agrees on a name and an address, so the corroboration rule passes and
+    # the threshold is the only thing left deciding.
     service = LinkService(LinkModel(""), threshold=0.6, max_pairs=10)
-    left = Side(attributes={"email": "a@example.com"})
-    right = Side(attributes={"email": "b@example.com"})
-    scores = service.score([Pair(pair_id="p1", left=left, right=right)], threshold=0.0)
-    assert scores[0].score == 0.0
-    assert scores[0].above_threshold is True
+    left = Side(attributes={"name": "Asha Menon", "address.street": "12 MG Road", "address.city": "Bengaluru"})
+    right = Side(attributes={"name": "Asha Menon", "address.street": "12 MG Road"})
+    pair = Pair(pair_id="p1", left=left, right=right)
+    assert service.score([pair], threshold=0.0)[0].above_threshold is True
+    assert service.score([pair], threshold=0.99)[0].above_threshold is False

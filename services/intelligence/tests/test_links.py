@@ -16,8 +16,9 @@ def pair(pair_id: str, left: Side, right: Side) -> Pair:
 
 
 def test_matching_pairs_clear_the_threshold():
-    same = Side(attributes={"email": "a@example.com"})
-    other = Side(attributes={"email": "b@example.com"})
+    # Two agreeing facts: one on its own is held back by the corroboration rule.
+    same = Side(attributes={"email": "a@example.com", "name": "Asha Menon"})
+    other = Side(attributes={"email": "b@example.com", "name": "Ravi Iyer"})
     scores = service().score([pair("p1", same, same), pair("p2", same, other)])
     assert [s.pair_id for s in scores] == ["p1", "p2"]
     assert scores[0].above_threshold is True
@@ -25,9 +26,10 @@ def test_matching_pairs_clear_the_threshold():
 
 
 def test_the_caller_can_lower_the_threshold():
-    left = Side(attributes={"name": "Deepak B P"})
-    right = Side(attributes={"name": "Deepak BP"})
-    # Scores about 0.98: under the service default of 0.99, over the caller's 0.5.
+    # A name and a partial address: about 0.84, so under the service default of 0.99
+    # and over the caller's 0.5.
+    left = Side(attributes={"name": "Asha Menon", "address.street": "12 MG Road", "address.city": "Bengaluru"})
+    right = Side(attributes={"name": "Asha Menon", "address.street": "12 MG Road"})
     assert service(0.99).score([pair("p1", left, right)])[0].above_threshold is False
     assert service(0.99).score([pair("p1", left, right)], threshold=0.5)[0].above_threshold is True
 

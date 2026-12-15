@@ -126,7 +126,7 @@ func (s *Service) Suggest(ctx context.Context, userID string, limit int) ([]grap
 		return nil, nil
 	}
 
-	suggestions := graph.Suggestions(result.Scores, candidates, s.cfg.Threshold, maxStoredSuggestions)
+	suggestions := graph.Suggestions(result.Scores, candidates, maxStoredSuggestions)
 	s.save(ctx, userID, suggestions)
 	// The graph shows the same suggestions the panel does; failing to write them is
 	// not worth failing the query over.
