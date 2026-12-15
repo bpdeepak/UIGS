@@ -33,9 +33,19 @@ func NewLinkDecisionHandler(store LinkDecisionStore, relay Kicker, logger *slog.
 	return &LinkDecisionHandler{store: store, relay: relay, logger: logger, now: time.Now}
 }
 
+// linkDecisionRequest keeps `confirmed` a pointer: a body without it is a malformed
+// request, not a rejection. Decoding straight into a bool would silently record
+// "these are different people" for a caller that forgot the field.
 type linkDecisionRequest struct {
-	UserID string `json:"user_id"`
-	shared.LinkDecision
+	UserID    string `json:"user_id"`
+	SourceID  string `json:"source_id"`
+	TargetID  string `json:"target_id"`
+	Confirmed *bool  `json:"confirmed"`
+}
+
+// decision is the answer, once valid() has confirmed it is present.
+func (r linkDecisionRequest) decision() shared.LinkDecision {
+	return shared.LinkDecision{SourceID: r.SourceID, TargetID: r.TargetID, Confirmed: *r.Confirmed}
 }
 
 // canonical orders the pair the same way the primary key does, so the same answer
@@ -47,7 +57,7 @@ func (r *linkDecisionRequest) canonical() {
 }
 
 func (r linkDecisionRequest) valid() bool {
-	if _, err := uuid.Parse(r.UserID); err != nil {
+	if _, err := uuid.Parse(r.UserID); err != nil || r.Confirmed == nil {
 		return false
 	}
 	for _, id := range []string{r.SourceID, r.TargetID} {
@@ -63,12 +73,13 @@ func (r linkDecisionRequest) valid() bool {
 func (h *LinkDecisionHandler) Record(c *gin.Context) {
 	var req linkDecisionRequest
 	if err := c.ShouldBindJSON(&req); err != nil || !req.valid() {
-		errorJSON(c, http.StatusBadRequest, "invalid_request", "user_id and two different credential ids are required")
+		errorJSON(c, http.StatusBadRequest, "invalid_request", "user_id, confirmed and two different credential ids are required")
 		return
 	}
 	req.canonical()
 
-	raw, err := json.Marshal(req.LinkDecision)
+	decision := req.decision()
+	raw, err := json.Marshal(decision)
 	if err != nil {
 		h.fail(c, "encoding link decision", err)
 		return
@@ -91,7 +102,7 @@ func (h *LinkDecisionHandler) Record(c *gin.Context) {
 		return
 	}
 
-	err = h.store.CreateLinkDecision(c.Request.Context(), event, req.LinkDecision, message)
+	err = h.store.CreateLinkDecision(c.Request.Context(), event, decision, message)
 	switch {
 	case errors.Is(err, repository.ErrAlreadyDecided):
 		errorJSON(c, http.StatusConflict, "already_decided", "This link was already confirmed or rejected")
@@ -105,7 +116,7 @@ func (h *LinkDecisionHandler) Record(c *gin.Context) {
 	}
 	h.relay.Kick()
 	h.logger.Info("link decision recorded", "event_id", event.EventID, "user_id", req.UserID,
-		"source_id", req.SourceID, "target_id", req.TargetID, "confirmed", req.Confirmed)
+		"source_id", decision.SourceID, "target_id", decision.TargetID, "confirmed", decision.Confirmed)
 	c.JSON(http.StatusCreated, gin.H{"event_id": event.EventID})
 }
 
