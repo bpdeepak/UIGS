@@ -4,7 +4,7 @@ import { buttonClass } from './button';
 export function Loading({ label, children }: { label: string; children?: React.ReactNode }) {
   return (
     <div className="flex min-h-72 flex-1 flex-col items-center justify-center gap-3 p-6 text-center" role="status">
-      <LoaderCircle aria-hidden size={18} strokeWidth={1.5} className="animate-spin text-accent" />
+      <LoaderCircle aria-hidden size={18} strokeWidth={1.5} className="animate-spin text-accent-ink" />
       <p className="text-sm text-ink-2">{label}</p>
       {children}
     </div>

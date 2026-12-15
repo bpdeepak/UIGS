@@ -26,7 +26,7 @@ export function CredentialDocument({ document, disputedClaimId, maxClaims, class
       )}
       aria-label={`${document.type} from ${document.issuer}`}
     >
-      <header className="relative overflow-hidden px-5 pt-4 pb-5 text-paper" style={{ backgroundColor: ink }}>
+      <header className="relative overflow-hidden px-5 pt-4 pb-5 text-on-ink" style={{ backgroundColor: ink }}>
         <svg
           aria-hidden
           viewBox="0 0 200 200"

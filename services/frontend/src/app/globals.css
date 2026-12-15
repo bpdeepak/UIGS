@@ -1,37 +1,90 @@
 @import "tailwindcss";
 
+/* Dark mode is a class on <html>, set before the first paint by the script in layout.tsx. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * The palette lives in two places: these variables, and the .dark block that
+ * overrides them. Every token below is referenced through @theme inline, so a
+ * utility like bg-surface resolves to var(--ui-surface) at the element and
+ * follows the theme without a second set of classes.
+ */
 @theme inline {
   --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, monospace;
-}
 
-@theme {
-  --color-canvas: #f6f6f5;
-  --color-surface: #ffffff;
-  --color-raised: #eeeeec;
-  --color-paper: #fcfbf7;
-  --color-ink: #1a1c1b;
-  --color-ink-2: #4c514e;
-  --color-ink-3: #686d6a;
-  --color-line: rgb(26 28 27 / 0.1);
-  --color-line-strong: rgb(26 28 27 / 0.2);
-  --color-accent: #17573f;
-  --color-accent-deep: #104432;
-  --color-accent-wash: #e8efeb;
-  --color-stamp: #b3261e;
-  --color-stamp-wash: #faeceb;
+  --color-canvas: var(--ui-canvas);
+  --color-surface: var(--ui-surface);
+  --color-raised: var(--ui-raised);
+  --color-paper: var(--ui-paper);
+  --color-on-ink: var(--ui-on-ink);
+  --color-ink: var(--ui-ink);
+  --color-ink-2: var(--ui-ink-2);
+  --color-ink-3: var(--ui-ink-3);
+  --color-line: var(--ui-line);
+  --color-line-strong: var(--ui-line-strong);
+  --color-accent: var(--ui-accent);
+  --color-accent-deep: var(--ui-accent-deep);
+  --color-accent-ink: var(--ui-accent-ink);
+  --color-accent-contrast: var(--ui-accent-contrast);
+  --color-accent-wash: var(--ui-accent-wash);
+  --color-stamp: var(--ui-stamp);
+  --color-stamp-wash: var(--ui-stamp-wash);
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --shadow-sheet: 0 1px 2px rgb(26 28 27 / 0.06), 0 8px 24px rgb(26 28 27 / 0.07);
+  --shadow-sheet: var(--ui-shadow-sheet);
 }
 
 :root {
   color-scheme: light;
+
+  --ui-canvas: #f6f6f5;
+  --ui-surface: #ffffff;
+  --ui-raised: #eeeeec;
+  --ui-paper: #fcfbf7;
+  /* Text on a credential's ink-coloured header: light in both themes. */
+  --ui-on-ink: #fcfbf7;
+  --ui-ink: #1a1c1b;
+  --ui-ink-2: #4c514e;
+  --ui-ink-3: #686d6a;
+  --ui-line: rgb(26 28 27 / 0.1);
+  --ui-line-strong: rgb(26 28 27 / 0.2);
+  --ui-accent: #17573f;
+  --ui-accent-deep: #104432;
+  --ui-accent-ink: #17573f;
+  --ui-accent-contrast: #ffffff;
+  --ui-accent-wash: #e8efeb;
+  --ui-stamp: #b3261e;
+  --ui-stamp-wash: #faeceb;
+  --ui-shadow-sheet: 0 1px 2px rgb(26 28 27 / 0.06), 0 8px 24px rgb(26 28 27 / 0.07);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --ui-canvas: #101211;
+  --ui-surface: #181b19;
+  --ui-raised: #222624;
+  --ui-paper: #1d211f;
+  --ui-on-ink: #f4f6f4;
+  --ui-ink: #eceeed;
+  --ui-ink-2: #b4bab6;
+  --ui-ink-3: #8b918d;
+  --ui-line: rgb(236 238 237 / 0.12);
+  --ui-line-strong: rgb(236 238 237 / 0.26);
+  --ui-accent: #6cc4a3;
+  --ui-accent-deep: #8ad6b8;
+  --ui-accent-ink: #7dcfae;
+  --ui-accent-contrast: #0d1512;
+  --ui-accent-wash: rgb(108 196 163 / 0.14);
+  --ui-stamp: #ff7b70;
+  --ui-stamp-wash: rgb(179 38 30 / 0.18);
+  --ui-shadow-sheet: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px rgb(0 0 0 / 0.4);
 }
 
 body {
-  background: var(--color-canvas);
-  color: var(--color-ink);
+  background: var(--ui-canvas);
+  color: var(--ui-ink);
 }
 
 button:not(:disabled) {
@@ -39,7 +92,7 @@ button:not(:disabled) {
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
 

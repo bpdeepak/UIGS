@@ -8,6 +8,7 @@ import { CredentialDocument } from '@/components/document/CredentialDocument';
 import { Logo } from '@/components/ui/Logo';
 import { buttonClass } from '@/components/ui/button';
 import { fetchProviders, register, signIn, wakeGraphEngine } from '@/lib/api-client';
+import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { WakingNotice } from './WakingNotice';
 
 const COPY = {
@@ -61,10 +62,11 @@ export function AuthForm({ mode, next, providerError }: AuthFormProps) {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="mx-auto flex h-16 w-full max-w-[1240px] items-center px-5 md:h-20 md:px-8">
+      <header className="mx-auto flex h-16 w-full max-w-[1240px] items-center justify-between px-5 md:h-20 md:px-8">
         <Link href="/" className="rounded-md">
           <Logo />
         </Link>
+        <ThemeToggle variant="icon" />
       </header>
       <main className="mx-auto grid w-full max-w-[960px] flex-1 items-center gap-20 px-5 py-8 lg:grid-cols-[1fr_360px] lg:pb-28">
         <div className="enter w-full max-w-sm max-lg:mx-auto max-lg:self-start">
@@ -73,7 +75,7 @@ export function AuthForm({ mode, next, providerError }: AuthFormProps) {
             {copy.other.text}{' '}
             <Link
               href={`${copy.other.href}?next=${encodeURIComponent(next)}`}
-              className="rounded-sm font-medium text-accent underline underline-offset-2 hover:text-accent-deep"
+              className="rounded-sm font-medium text-accent-ink underline underline-offset-2 hover:text-accent-ink"
             >
               {copy.other.link}
             </Link>

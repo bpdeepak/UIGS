@@ -5,6 +5,7 @@ import cytoscape, { type Core, type ElementDefinition } from 'cytoscape';
 import { Maximize, Minus, Plus } from 'lucide-react';
 import { attributeLabel, displayValue, type IdentityDocument } from '@/lib/identity';
 import { usePrivacy } from '@/components/privacy/Privacy';
+import { useTheme } from '@/components/theme/useTheme';
 import type { Conflict, IdentityGraph } from '@/types/graph';
 import { radialLayout } from './layout';
 
@@ -24,6 +25,8 @@ const FIT_PADDING = 32;
 
 export function GraphCanvas({ graph, documents, conflicts, selectedId, onSelect, compact = false, zoomable = true }: GraphCanvasProps) {
   const { revealed } = usePrivacy();
+  // Canvas colours are read from the theme's variables, so the graph follows dark mode.
+  const { theme } = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   const onSelectRef = useRef(onSelect);
@@ -37,7 +40,7 @@ export function GraphCanvas({ graph, documents, conflicts, selectedId, onSelect,
     if (!container) return;
     const cy = cytoscape({
       container,
-      style: stylesheet(getComputedStyle(container).fontFamily),
+      style: stylesheet(palette(container), fontFamily(container)),
       layout: { name: 'preset' },
       minZoom: 0.2,
       maxZoom: 2.5,
@@ -70,6 +73,9 @@ export function GraphCanvas({ graph, documents, conflicts, selectedId, onSelect,
     document.fonts.ready.then(() => {
       if (cancelled || cy.destroyed()) return;
       const before = cy.elements().boundingBox().w;
+      // Restyle as well as rebuild: a theme change keeps the same instance.
+      const element = containerRef.current;
+      if (element) cy.style(stylesheet(palette(element), fontFamily(element)));
       cy.batch(() => {
         cy.elements().remove();
         cy.add(toElements(graph, documents, conflicts, compact, revealed));
@@ -82,7 +88,7 @@ export function GraphCanvas({ graph, documents, conflicts, selectedId, onSelect,
     };
     // Selection has its own effect: rebuilding the graph for it would flicker.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graph, documents, conflicts, compact, zoomable, revealed]);
+  }, [graph, documents, conflicts, compact, zoomable, revealed, theme]);
 
   useEffect(() => {
     if (cyRef.current) highlight(cyRef.current, selectedId);
@@ -182,7 +188,7 @@ function toElements(
     if (edge.edgeType === 'CONTRADICTS' && !open) continue; // settled
     elements.push({
       data: { id: edge.edgeId, source: edge.sourceId, target: edge.targetId, ink: inks.get(edge.sourceId) ?? '#686d6a' },
-      classes: open ? 'conflict' : undefined,
+      classes: open ? 'conflict' : edge.edgeType === 'LIKELY_SAME' ? 'likely' : undefined,
     });
   }
   return elements;
@@ -192,14 +198,39 @@ function shorten(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-function stylesheet(fontFamily: string): cytoscape.StylesheetStyle[] {
+interface Palette {
+  ink: string;
+  ink3: string;
+  onInk: string;
+  surface: string;
+  stamp: string;
+}
+
+/** The theme's colours, as the browser has resolved them for this element. */
+function palette(element: HTMLElement): Palette {
+  const style = getComputedStyle(element);
+  const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
+  return {
+    ink: token('--ui-ink', '#1a1c1b'),
+    ink3: token('--ui-ink-3', '#686d6a'),
+    onInk: token('--ui-on-ink', '#fcfbf7'),
+    surface: token('--ui-surface', '#ffffff'),
+    stamp: token('--ui-stamp', '#b3261e'),
+  };
+}
+
+function fontFamily(element: HTMLElement): string {
+  return getComputedStyle(element).fontFamily;
+}
+
+function stylesheet(colour: Palette, family: string): cytoscape.StylesheetStyle[] {
   return [
     {
       selector: 'node',
       style: {
-        'font-family': fontFamily,
+        'font-family': family,
         'font-size': 13,
-        color: '#1a1c1b',
+        color: colour.ink,
         label: 'data(label)',
         'text-wrap': 'wrap',
         'line-height': 1.3,
@@ -213,8 +244,8 @@ function stylesheet(fontFamily: string): cytoscape.StylesheetStyle[] {
       style: {
         width: 64,
         height: 64,
-        'background-color': '#1a1c1b',
-        color: '#ffffff',
+        'background-color': colour.ink,
+        color: colour.surface,
         'font-size': 15,
         'font-weight': 500,
         'text-valign': 'center',
@@ -227,7 +258,7 @@ function stylesheet(fontFamily: string): cytoscape.StylesheetStyle[] {
         width: 216,
         height: 56,
         'background-color': 'data(ink)',
-        color: '#fcfbf7',
+        color: colour.onInk,
         'text-valign': 'center',
         'text-max-width': '204px',
       },
@@ -245,18 +276,26 @@ function stylesheet(fontFamily: string): cytoscape.StylesheetStyle[] {
     },
     { selector: '.claim.left', style: { 'text-halign': 'left', 'text-margin-x': -8, 'text-justification': 'right' } },
     { selector: '.claim.right', style: { 'text-halign': 'right', 'text-margin-x': 8, 'text-justification': 'left' } },
-    { selector: '.document.expired', style: { 'background-color': '#777c79' } },
-    { selector: '.claim.expired', style: { 'background-color': '#777c79', color: '#686d6a' } },
-    { selector: '.disputed', style: { width: 14, height: 14, 'background-color': '#b3261e', color: '#b3261e', 'font-weight': 500 } },
+    { selector: '.document.expired', style: { 'background-color': colour.ink3 } },
+    { selector: '.claim.expired', style: { 'background-color': colour.ink3, color: colour.ink3 } },
+    {
+      selector: '.disputed',
+      style: { width: 14, height: 14, 'background-color': colour.stamp, color: colour.stamp, 'font-weight': 500 },
+    },
     {
       selector: 'edge',
       style: { width: 1.25, 'line-color': 'data(ink)', 'line-opacity': 0.45, 'curve-style': 'straight', 'overlay-opacity': 0 },
     },
     {
+      // A pair the scorer suggests: dashed, so it reads as a guess and not a fact.
+      selector: '.likely',
+      style: { width: 1.5, 'line-style': 'dashed', 'line-dash-pattern': [6, 4], 'line-opacity': 0.7 },
+    },
+    {
       selector: '.conflict',
       style: {
         width: 2,
-        'line-color': '#b3261e',
+        'line-color': colour.stamp,
         'line-opacity': 1,
         'curve-style': 'unbundled-bezier',
         'control-point-distances': [60],
@@ -264,6 +303,6 @@ function stylesheet(fontFamily: string): cytoscape.StylesheetStyle[] {
       },
     },
     { selector: '.faded', style: { opacity: 0.2 } },
-    { selector: '.selected', style: { opacity: 1, 'border-width': 3, 'border-color': '#1a1c1b', 'border-opacity': 0.35 } },
+    { selector: '.selected', style: { opacity: 1, 'border-width': 3, 'border-color': colour.ink, 'border-opacity': 0.35 } },
   ];
 }

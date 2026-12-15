@@ -77,7 +77,7 @@ export function DashboardView() {
                 </h2>
                 <Link
                   href="/dashboard/graph"
-                  className="inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-accent hover:text-accent-deep"
+                  className="inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-accent-ink hover:text-accent-ink"
                 >
                   Open full size
                   <ArrowRight aria-hidden size={16} strokeWidth={1.5} />
