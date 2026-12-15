@@ -245,7 +245,6 @@ func TestAsk_RefusesAnOversizedQuestion(t *testing.T) {
 	}
 }
 
-
 type recordingCache struct {
 	savedKey string
 }

@@ -197,7 +197,6 @@ func TestScore_GivesUpWhenTheCallerCancels(t *testing.T) {
 	}
 }
 
-
 func TestAssistantIdentity_ComesFromHealth(t *testing.T) {
 	var calls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

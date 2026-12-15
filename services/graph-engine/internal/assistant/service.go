@@ -65,13 +65,13 @@ type Config struct {
 
 // Service answers questions for the API.
 type Service struct {
-	store  Store
-	client Client // nil when no intelligence service is configured
+	store    Store
+	client   Client   // nil when no intelligence service is configured
 	budget   Budget   // nil disables the quota
 	cache    Cache    // nil disables caching
 	identity Identity // nil leaves the model out of the cache key
-	cfg    Config
-	logger *slog.Logger
+	cfg      Config
+	logger   *slog.Logger
 }
 
 // New wires the service. client, budget and cache may be nil.

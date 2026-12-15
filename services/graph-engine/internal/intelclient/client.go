@@ -68,10 +68,10 @@ type Client struct {
 	http *http.Client
 	now  func() time.Time
 
-	mu            sync.Mutex
-	identityModel string
+	mu             sync.Mutex
+	identityModel  string
 	identityPrompt string
-	identityAt    time.Time
+	identityAt     time.Time
 }
 
 // NewClient needs the service's base URL and the shared internal secret.
