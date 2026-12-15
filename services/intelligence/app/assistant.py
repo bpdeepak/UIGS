@@ -40,7 +40,7 @@ MAX_STEPS = 3
 # ASSISTANT_PROMPT_VERSION identifies this prompt and reply protocol. graph-engine
 # puts it in the answer cache key, so changing the prompt invalidates answers that
 # were produced by the previous one instead of serving them for hours.
-ASSISTANT_PROMPT_VERSION = "2026-12-15.4"
+ASSISTANT_PROMPT_VERSION = "2026-12-15.5"
 
 # MAX_OUTPUT_TOKENS is generous on purpose. A JSON answer with one proposal runs to a
 # few hundred tokens, and a reply cut off mid-object cannot be parsed at all: a tight
