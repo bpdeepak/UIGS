@@ -53,11 +53,17 @@ export async function apiFetch(path: string, init?: RequestInit): Promise<Respon
   return res;
 }
 
-export async function postJSON<T>(path: string, body?: unknown, headers?: HeadersInit): Promise<T> {
+export async function postJSON<T>(
+  path: string,
+  body?: unknown,
+  headers?: HeadersInit,
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await apiFetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
   });
   return readJSON<T>(res);
 }

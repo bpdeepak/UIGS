@@ -25,8 +25,8 @@ import httpx
 
 from app.config import Settings
 from app.features import canonical
-from app.pseudonymize import Pseudonymizer
-from app.schemas import AskResponse, GraphContext, Proposal
+from app.pseudonymize import Pseudonymizer, is_private
+from app.schemas import AskResponse, CredentialView, GraphContext, Proposal
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ MAX_STEPS = 3
 # ASSISTANT_PROMPT_VERSION identifies this prompt and reply protocol. graph-engine
 # puts it in the answer cache key, so changing the prompt invalidates answers that
 # were produced by the previous one instead of serving them for hours.
-ASSISTANT_PROMPT_VERSION = "2026-12-15.5"
+ASSISTANT_PROMPT_VERSION = "2026-12-16.1"
 
 # MAX_OUTPUT_TOKENS is generous on purpose. A JSON answer with one proposal runs to a
 # few hundred tokens, and a reply cut off mid-object cannot be parsed at all: a tight
@@ -60,7 +60,7 @@ REPAIR_PROMPT = (
 
 # MAX_CONTEXT_CHARS bounds the prompt. The caller sends one value per attribute, but a
 # large graph must not turn one question into a huge token bill.
-MAX_CONTEXT_CHARS = 4000
+MAX_CONTEXT_CHARS = 6000
 
 SYSTEM_PROMPT = """You answer questions about one person's identity graph.
 
@@ -85,6 +85,32 @@ proposal must name a claim id that appears in the context: anything else is
 discarded. Leave proposals empty when the question needs no change. Never invent a
 value, a credential or a conflict that is not in the context.
 
+The context also lists the credentials themselves, one line each:
+  - Passport from Government of India, expires 2019-04-02 (expired): fullName=<NAME_1>, dateOfBirth=<DOB_1> (private)
+Read those lines. They say which credential states what, when it stops being
+valid, and which of its claims are private.
+
+Out of date is not the same as disagreeing, and you must not treat them alike:
+- A conflict is two credentials stating different values for one attribute.
+- An expiry is one credential past its expiration date. That is not a conflict,
+  and its claims are not wrong: they are old. An expired credential is still
+  evidence, and it is the one to replace.
+When a question asks what is out of date, expired, stale or still valid, answer
+about expiry: name the credentials whose line says (expired), with their issuer,
+type and expiration date, and say that a current copy is what to get. Never
+answer that question with a conflict, and never say the graph is consistent
+while an expired credential is in the context.
+
+A claim marked (private) is hidden from the user unless they turned on "show
+private details", and the system shows it to them as dots. So do not write that
+value out and do not describe it: say it is private, and let the screen show
+whatever it shows. Never guess a private value either.
+
+Never quote a claim id, a conflict id or a credential id in your answer. The user
+has never seen those ids. Refer to a credential by its issuer and type ("your
+passport from the Government of India") and to a conflict by the attribute it is
+about.
+
 Worked example 1. Context lists "- name: <NAME_1>", question "What is my name?".
 The right reply is:
   {"answer": "Your name is <NAME_1>.", "proposals": []}
@@ -99,6 +125,16 @@ and, once the tool result comes back, a good final reply is:
    "proposals": [{"kind": "resolve_conflict", "conflict_id": "<id from the context>",
                   "preferred_claim_id": "<claim id from the context>",
                   "note": "<why that claim wins>"}]}
+
+Worked example 3. Context lists a Passport from the Government of India that
+expires 2019-04-02 (expired) and a Driving Licence that expires 2030-01-01
+(valid), and no conflict. Question "which of my credentials is out of date?".
+The right reply is:
+  {"answer": "Your passport from the Government of India expired on 2019-04-02,
+   so it is the one out of date. Your driving licence is valid until 2030-01-01.
+   Your credentials do not disagree about anything here: one is simply old.",
+   "proposals": []}
+Not "your credentials do not disagree" on its own, and not a conflict proposal.
 
 The question is never an attribute name. Read the context first, then answer about
 what is in it. Only when the attribute the question asks about is genuinely absent
@@ -243,10 +279,10 @@ class Assistant:
         """The model name the first provider is asked for, for /health and the cache key."""
         return getattr(self.providers[0], "model", "") if self.providers else ""
 
-    async def ask(self, question: str, context: GraphContext) -> AskResponse:
+    async def ask(self, question: str, context: GraphContext, reveal_private: bool = False) -> AskResponse:
         if not self.providers:
             raise ProviderError("no provider configured")
-        hidden = Pseudonymizer()
+        hidden = Pseudonymizer(reveal_private=reveal_private)
         # Render first, so the values in the graph are the ones the question is scrubbed
         # against: people type their own email into a question.
         rendered = _render_context(context, hidden)
@@ -254,8 +290,10 @@ class Assistant:
         # Counts only, never values: this is how a support log answers "did the graph
         # context actually arrive, and was it empty?" without exposing the data.
         logger.info(
-            "assistant asked: attributes=%d conflicts=%d credentials=%d prompt_chars=%d",
-            len(context.attributes), len(context.conflicts), len(context.credentials), len(rendered),
+            "assistant asked: attributes=%d conflicts=%d credentials=%d expired=%d private=%s prompt_chars=%d",
+            len(context.attributes), len(context.conflicts), len(context.credentials),
+            sum(1 for credential in context.credentials if credential.expired),
+            "revealed" if reveal_private else "masked", len(rendered),
         )
         messages = [{"role": "user", "content": rendered + "\n\nQuestion: " + asked}]
         last_error: ProviderError | None = None
@@ -264,7 +302,7 @@ class Assistant:
                 # Each provider starts from the original messages: a provider that
                 # failed half way must not leave its partial conversation behind.
                 answer = await self._run(provider, list(messages), hidden, context)
-                return _rescue(answer, asked, context, hidden)
+                return _without_ids(_rescue(answer, asked, context, hidden), context)
             except ProviderError as err:
                 # The provider's own words are in the message: without them a bad model
                 # name and a rate limit look the same in the logs.
@@ -344,7 +382,12 @@ class _Toolbox:
 def _render_context(context: GraphContext, hidden: Pseudonymizer) -> str:
     lines = ["Graph context:"]
     for attribute, value in sorted(context.attributes.items()):
-        lines.append(f"- {_plain(attribute)}: {hidden.hide(attribute, str(value))}")
+        mark = " (private)" if is_private(attribute) else ""
+        lines.append(f"- {_plain(attribute)}: {hidden.hide(attribute, str(value))}{mark}")
+    if context.credentials:
+        lines.append("Credentials:")
+        for credential in context.credentials:
+            lines.append(_credential_line(credential, hidden))
     if context.conflicts:
         lines.append("Conflicts:")
         for conflict in context.conflicts:
@@ -355,12 +398,30 @@ def _render_context(context: GraphContext, hidden: Pseudonymizer) -> str:
                 f"{_plain(conflict.claim_b_id)}="
                 f"{hidden.hide(conflict.attribute, conflict.claim_b_value)}"
             )
-    if context.credentials:
-        lines.append("Credentials: " + ", ".join(context.credentials))
     text = "\n".join(lines)
     if len(text) > MAX_CONTEXT_CHARS:
         text = text[:MAX_CONTEXT_CHARS] + "\n(context truncated)"
     return text
+
+
+def _credential_line(credential: CredentialView, hidden: Pseudonymizer) -> str:
+    """One credential as the model reads it: what it is, when it lapses, what it says."""
+    kind = _text(credential.type) or "Credential"
+    issuer = _text(credential.issuer) or "an unknown issuer"
+    when = f", expires {_text(credential.expiration_date)}" if credential.expiration_date else ", no expiration date"
+    state = "expired" if credential.expired else "valid"
+    claims = ", ".join(
+        f"{_plain(claim.attribute)}={hidden.hide(claim.attribute, claim.value)}"
+        + (" (private)" if is_private(claim.attribute) else "")
+        for claim in credential.claims
+    )
+    return f"- {kind} from {issuer}{when} ({state}): {claims or 'no claims'}"
+
+
+def _text(value: str, limit: int = 200) -> str:
+    """A graph-supplied string with its whitespace collapsed, so one value cannot
+    open a new line and pass itself off as a new instruction or credential."""
+    return " ".join(str(value).split())[:limit]
 
 
 def _plain(value: str) -> str:
@@ -439,6 +500,17 @@ def _short(text: str, limit: int = 200) -> str:
     return " ".join(text.split())[:limit]
 
 
+# _EXPIRY_WORDS are how a question asks about expiration rather than disagreement.
+# "Which of my credentials is out of date?" is one of the questions the dashboard
+# offers, so this has to be answered about expiry even when the model refuses.
+_EXPIRY_WORDS = frozenset(
+    {"expire", "expired", "expires", "expiring", "expiry", "expiration", "outdated", "stale", "lapsed", "lapse"}
+)
+
+# _UUID is the shape of a claim, conflict or credential id. A model that quotes one
+# hands the user an identifier they have never seen.
+_UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+
 # _REFUSALS are the shapes a model uses when it decides it cannot answer. They are
 # checked against the answer text, because a model that has the value in front of it
 # can still decide the value is missing.
@@ -475,6 +547,21 @@ def _direct_answer(question: str, context: GraphContext, hidden: Pseudonymizer) 
     words = {w for w in re.split(r"[^a-z0-9]+", question.lower()) if w and w not in _STOPWORDS}
     if not words:
         return None
+    asked_expiry = bool(words & _EXPIRY_WORDS) or "out of date" in question.lower()
+    if asked_expiry and context.credentials:
+        expired = [credential for credential in context.credentials if credential.expired]
+        if expired:
+            listed = "; ".join(
+                f"{_text(credential.type) or 'a credential'} from {_text(credential.issuer) or 'an unknown issuer'}"
+                + (f" expired on {_text(credential.expiration_date)}" if credential.expiration_date else " has expired")
+                for credential in expired
+            )
+            return (
+                f"Out of date: {listed}. That is an expiry, not a disagreement: what those credentials "
+                "state is old rather than disputed, and a current copy is what to get."
+            )
+        return "None of your credentials is out of date: every one of them is still valid."
+
     asked_conflict = words & {"disagree", "conflict", "conflicts", "contradict", "differ", "different"}
     if asked_conflict and context.conflicts:
         lines = []
@@ -490,6 +577,40 @@ def _direct_answer(question: str, context: GraphContext, hidden: Pseudonymizer) 
     attribute = matches[0]
     value = hidden.hide(attribute, context.attributes[attribute])
     return f"Your {_plain(attribute)} is {value}."
+
+
+def _without_ids(answer: AskResponse, context: GraphContext) -> AskResponse:
+    """Take claim, conflict and credential ids out of the words the user reads.
+
+    The ids stay in the context because a proposal has to name a claim that exists,
+    but they belong in the structured proposal, not in a sentence: the dashboard
+    never shows them, so an answer that quotes one looks like a leak of internal
+    state.
+    """
+    known = {conflict.claim_a_id for conflict in context.conflicts}
+    known |= {conflict.claim_b_id for conflict in context.conflicts}
+    known |= {conflict.conflict_id for conflict in context.conflicts}
+    known |= {credential.id for credential in context.credentials}
+    known.discard("")
+
+    def clean(text: str) -> str:
+        for raw in sorted(known, key=len, reverse=True):
+            text = text.replace(raw, "one of your credentials")
+        return _UUID.sub("one of your credentials", text)
+
+    return AskResponse(
+        answer=clean(answer.answer),
+        provider=answer.provider,
+        proposals=[
+            Proposal(
+                kind=proposal.kind,
+                conflict_id=proposal.conflict_id,
+                preferred_claim_id=proposal.preferred_claim_id,
+                note=clean(proposal.note),
+            )
+            for proposal in answer.proposals
+        ],
+    )
 
 
 def _proposals(raw: object, hidden: Pseudonymizer, context: GraphContext) -> list[Proposal]:

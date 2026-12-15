@@ -28,6 +28,9 @@ type Hooks struct {
 	// CredentialStored runs for every applied credential, redeliveries included,
 	// so a lost expiry entry is re-added when the event is replayed.
 	CredentialStored func(ctx context.Context, userID, credentialID, expirationDate string)
+	// GraphReset runs after a whole graph was replaced. The nightly demo reset is
+	// the reason: a fresh graph should not arrive with yesterday's spent budget.
+	GraphReset func(ctx context.Context, userID string)
 }
 
 // Processor turns one queue message into graph writes.
@@ -117,6 +120,9 @@ func (p *Processor) handleReset(ctx context.Context, msg models.QueueMessage) er
 	}
 	if p.hooks.GraphChanged != nil {
 		p.hooks.GraphChanged(ctx, msg.UserID)
+	}
+	if p.hooks.GraphReset != nil {
+		p.hooks.GraphReset(ctx, msg.UserID)
 	}
 	for i, res := range results {
 		if exp := ds[i].Credential.ExpirationDate; exp != "" && p.hooks.CredentialStored != nil {

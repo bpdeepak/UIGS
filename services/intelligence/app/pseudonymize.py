@@ -8,7 +8,27 @@ is put back together here. Nothing about the mapping is logged.
 
 from __future__ import annotations
 
+import re
+
 from app.features import canonical
+
+# MASK is what the dashboard shows instead of a private value (src/lib/identity.ts).
+# The same dots are used here, so an answer and the card beside it agree.
+MASK = "••••••"
+
+# _PRIVATE mirrors the dashboard's list: facts that identify or locate a person.
+_PRIVATE = {
+    "dateofbirth", "birthdate", "dob", "placeofbirth", "birthplace",
+    "documentnumber", "idnumber", "passportnumber", "nationalid", "nationalidnumber", "ssn",
+    "socialsecuritynumber", "taxid", "licensenumber", "employeeid", "studentid", "memberid",
+    "address", "streetaddress", "homeaddress", "postalcode", "zipcode", "phone", "phonenumber",
+    "telephone", "mobile",
+}
+
+
+def is_private(attribute: str) -> bool:
+    """Whether the dashboard hides this attribute until the user asks to see it."""
+    return any(part in _PRIVATE for part in re.split(r"[.\s_-]+", str(attribute).lower()) if part)
 
 _EMAIL = {"email", "emailaddress", "mail"}
 _PHONE = {"phone", "phonenumber", "telephone", "mobile", "mobilenumber", "cell"}
@@ -35,10 +55,14 @@ def label_for(attribute: str) -> str:
 class Pseudonymizer:
     """Replaces values with placeholders, keeping one placeholder per distinct value."""
 
-    def __init__(self) -> None:
+    def __init__(self, reveal_private: bool = False) -> None:
         self._forward: dict[str, str] = {}
         self._back: dict[str, str] = {}
         self._counts: dict[str, int] = {}
+        # Placeholders standing for a value the dashboard would hide. They are
+        # restored as dots unless the user turned private details on.
+        self._private: set[str] = set()
+        self._reveal = reveal_private
 
     def hide(self, attribute: str, value: str) -> str:
         """Return the placeholder for value, creating one the first time it is seen."""
@@ -51,6 +75,8 @@ class Pseudonymizer:
         placeholder = f"<{kind}_{self._counts[kind]}>"
         self._forward[value] = placeholder
         self._back[placeholder] = value
+        if is_private(attribute):
+            self._private.add(placeholder)
         return placeholder
 
     def hide_known(self, text: str) -> str:
@@ -72,11 +98,24 @@ class Pseudonymizer:
         return {attribute: self.hide(attribute, str(value)) for attribute, value in attributes.items()}
 
     def restore(self, text: str) -> str:
-        """Put real values back into an answer that quotes placeholders."""
+        """Put real values back into an answer that quotes placeholders.
+
+        A value the dashboard hides comes back as dots unless the user asked to
+        see private details, so an answer can never print what the screen masks.
+        """
         for placeholder, value in self._back.items():
-            text = text.replace(placeholder, value)
+            shown = value if self._reveal or placeholder not in self._private else MASK
+            text = text.replace(placeholder, shown)
         return text
+
+    def masks(self, placeholder: str) -> bool:
+        """Whether this placeholder stands for a value the dashboard hides."""
+        return placeholder in self._private
 
     def mapping(self) -> dict[str, str]:
         """Placeholder to value. Only for tests; never log or send this."""
         return dict(self._back)
+
+    def private_placeholders(self) -> set[str]:
+        """The placeholders whose value is hidden by default. Only for tests."""
+        return set(self._private)

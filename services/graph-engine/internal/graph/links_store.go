@@ -184,28 +184,86 @@ func (s *Store) ApplyLinkDecision(ctx context.Context, userID string, d models.L
 	return existed != true, nil
 }
 
+// AssistantCredentials returns every credential the user has, with its issuer, type,
+// expiry and claims. Unlike LinkableCredentials it keeps expired claims and expired
+// credentials: "which of my credentials is out of date?" is a question about exactly
+// those.
+func (s *Store) AssistantCredentials(ctx context.Context, userID string) ([]models.AskCredential, error) {
+	res, err := neo4j.ExecuteQuery(ctx, s.driver, `
+		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(c:Credential)
+		OPTIONAL MATCH (c)-[:SUPPORTS]->(cl:Claim)
+		RETURN c.node_id AS id, coalesce(c.issuer_name, '') AS issuer_name,
+		       coalesce(c.issuer, '') AS issuer, coalesce(c.credential_type, '') AS type,
+		       coalesce(c.expiration_date, '') AS expiration_date, coalesce(c.status, 'active') AS status,
+		       [claim IN collect(CASE WHEN cl IS NULL THEN null ELSE
+		           {attribute: cl.attribute, value: cl.value, status: coalesce(cl.status, 'active')} END)
+		        WHERE claim IS NOT NULL] AS claims
+		ORDER BY id`,
+		map[string]any{"user_id": userID}, neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithReadersRouting())
+	if err != nil {
+		return nil, fmt.Errorf("loading assistant credentials of %s: %w", userID, err)
+	}
+	now := s.now()
+	out := make([]models.AskCredential, 0, len(res.Records))
+	for _, rec := range res.Records {
+		m := rec.AsMap()
+		expiry := asString(m["expiration_date"])
+		// The issuer's display name is what a person recognises; the DID is the fallback.
+		issuer := asString(m["issuer_name"])
+		if issuer == "" {
+			issuer = asString(m["issuer"])
+		}
+		cred := models.AskCredential{
+			ID:             asString(m["id"]),
+			Issuer:         issuer,
+			Type:           asString(m["type"]),
+			ExpirationDate: expiry,
+			Expired:        asString(m["status"]) == "expired" || IsExpired(expiry, now),
+		}
+		for _, raw := range asSlice(m["claims"]) {
+			claim, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			cred.Claims = append(cred.Claims, models.AskClaim{
+				Attribute: asString(claim["attribute"]),
+				Value:     asString(claim["value"]),
+				Status:    asString(claim["status"]),
+			})
+		}
+		out = append(out, cred)
+	}
+	return out, nil
+}
+
 // AssistantContext builds the graph slice an assistant question needs: one value per
-// attribute, the open conflicts, and the credential ids. The assistant holds no
-// database connection, so this is all it ever sees.
+// attribute, the open conflicts, and the credentials with their expiry. The assistant
+// holds no database connection, so this is all it ever sees.
 func (s *Store) AssistantContext(ctx context.Context, userID string) (models.AskContext, error) {
-	creds, err := s.LinkableCredentials(ctx, userID)
+	creds, err := s.AssistantCredentials(ctx, userID)
 	if err != nil {
 		return models.AskContext{}, err
 	}
 	out := models.AskContext{
 		Attributes:  map[string]string{},
 		Conflicts:   []models.AskConflict{},
-		Credentials: make([]string, 0, len(creds)),
+		Credentials: make([]models.AskCredential, 0, len(creds)),
 	}
 	// One value per attribute, chosen the same way on every call, so a repeated
-	// question maps to the same cached answer.
+	// question maps to the same cached answer. A live credential's value wins over an
+	// expired one's: what a credential no longer says should not be the headline.
 	chosen := map[string]string{}
+	fromExpired := map[string]bool{}
 	for _, cred := range creds {
-		out.Credentials = append(out.Credentials, cred.ID)
-		for attribute, value := range cred.Attributes {
-			current, seen := chosen[attribute]
-			if !seen || value < current {
-				chosen[attribute] = value
+		out.Credentials = append(out.Credentials, cred)
+		for _, claim := range cred.Claims {
+			current, seen := chosen[claim.Attribute]
+			if !seen || (fromExpired[claim.Attribute] && !cred.Expired) {
+				chosen[claim.Attribute] = claim.Value
+				fromExpired[claim.Attribute] = cred.Expired
+			} else if fromExpired[claim.Attribute] == cred.Expired && claim.Value < current {
+				chosen[claim.Attribute] = claim.Value
 			}
 		}
 	}

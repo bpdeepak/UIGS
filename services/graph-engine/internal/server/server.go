@@ -4,6 +4,7 @@ package server
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/99designs/gqlgen/graphql/handler"
@@ -26,6 +27,17 @@ type Options struct {
 	Live           *live.Hub // nil turns off GET /events
 }
 
+// revealPrivate carries the dashboard's "show private details" choice into the
+// request context. It is a header rather than a GraphQL argument so a client cannot
+// widen it by accident: it only ever says "the user turned the switch on".
+func revealPrivate() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		reveal := strings.EqualFold(c.GetHeader("X-Reveal-Private"), "true")
+		c.Request = c.Request.WithContext(auth.WithRevealPrivate(c.Request.Context(), reveal))
+		c.Next()
+	}
+}
+
 // NewRouter exposes /graphql plus the health, readiness and manual-processing endpoints.
 func NewRouter(res *gql.Resolver, opts Options, logger *slog.Logger) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
@@ -43,8 +55,8 @@ func NewRouter(res *gql.Resolver, opts Options, logger *slog.Logger) *gin.Engine
 	gqlServer.Use(extension.Introspection{})
 
 	// Preflights never reach requireAuth: the CORS middleware answers OPTIONS first.
-	r.GET("/graphql", requireAuth, gin.WrapH(gqlServer))
-	r.POST("/graphql", requireAuth, gin.WrapH(gqlServer))
+	r.GET("/graphql", requireAuth, revealPrivate(), gin.WrapH(gqlServer))
+	r.POST("/graphql", requireAuth, revealPrivate(), gin.WrapH(gqlServer))
 	if opts.Live != nil {
 		r.GET("/events", requireAuth, live.Stream(opts.Live, live.StreamOptions{Heartbeat: 20 * time.Second, MaxAge: 10 * time.Minute}))
 	}

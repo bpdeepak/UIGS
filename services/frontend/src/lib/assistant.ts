@@ -18,6 +18,15 @@ export const EXAMPLE_QUESTIONS = [
 export const MAX_QUESTION_LENGTH = 500;
 
 /**
+ * How long one question waits before the dashboard gives up.
+ *
+ * A free-tier service can take most of a minute to wake, so this is generous; it
+ * exists so a request that will never answer frees the button instead of leaving
+ * it spinning with no answer and no error.
+ */
+export const ASK_TIMEOUT_MS = 75_000;
+
+/**
  * The assistant's failures in words a visitor can act on.
  *
  * Each code means something different: one is a deployment gap, one is a spent
@@ -39,6 +48,8 @@ export function assistantError(error: unknown): { message: string; temporary: bo
       return { message: 'The assistant\u2019s model refused the request, which is a key or model problem on the server. Everything else on this page works.', temporary: false };
     case 'ASSISTANT_BUSY':
       return { message: 'The assistant is busy right now. Try again in a minute.', temporary: true };
+    case 'ASSISTANT_TIMEOUT':
+      return { message: 'The assistant did not answer in time. It is usually a sleeping server; ask again and it will be awake.', temporary: true };
     case 'BAD_USER_INPUT':
       return { message: 'Ask a question of up to 500 characters.', temporary: false };
     default:

@@ -47,7 +47,7 @@ type LinkSuggester interface {
 // AssistantAsker answers questions about a user's graph; *assistant.Service
 // implements it.
 type AssistantAsker interface {
-	Ask(ctx context.Context, userID, question string) (models.AskResponse, error)
+	Ask(ctx context.Context, userID, question string, revealPrivate bool) (models.AskResponse, error)
 }
 
 // QueueDrainer processes events already waiting in the queue.

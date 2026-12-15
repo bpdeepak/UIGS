@@ -25,6 +25,21 @@ func WithUserID(ctx context.Context, userID string) context.Context {
 	return context.WithValue(ctx, ctxKey{}, userID)
 }
 
+type revealKey struct{}
+
+// RevealPrivate reports whether the caller asked to see private values in full.
+// It is the dashboard's "show private details" switch, sent with the request so an
+// answer can respect it.
+func RevealPrivate(ctx context.Context) bool {
+	reveal, _ := ctx.Value(revealKey{}).(bool)
+	return reveal
+}
+
+// WithRevealPrivate stores the caller's privacy choice in ctx.
+func WithRevealPrivate(ctx context.Context, reveal bool) context.Context {
+	return context.WithValue(ctx, revealKey{}, reveal)
+}
+
 // Options tune the middleware.
 type Options struct {
 	// AnonymousUserID, if set, is used when no token is sent. For local
