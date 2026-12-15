@@ -1,5 +1,5 @@
-// Package decisions records conflict resolutions in ingestion's audit log, so a
-// graph rebuilt from that log keeps them.
+// Package decisions records a user's answers (conflict resolutions and link
+// confirmations) in ingestion's audit log, so a graph rebuilt from that log keeps them.
 package decisions
 
 import (
@@ -17,14 +17,14 @@ import (
 	"github.com/uigs/pkg/models"
 )
 
-// ErrAlreadyDecided means another decision for the conflict was recorded first.
-var ErrAlreadyDecided = errors.New("conflict already decided")
+// ErrAlreadyDecided means another answer for the same conflict or pair was recorded first.
+var ErrAlreadyDecided = errors.New("already decided")
 
 var errUnexpectedStatus = errors.New("unexpected response from ingestion")
 
-// Client calls ingestion's internal decisions endpoint with signed requests.
+// Client calls ingestion's internal decision endpoints with signed requests.
 type Client struct {
-	url  string
+	base string
 	key  *auth.ServiceKey
 	http *http.Client
 	now  func() time.Time
@@ -40,35 +40,49 @@ func NewClient(baseURL, secret string) (*Client, error) {
 		return nil, err
 	}
 	return &Client{
-		url: strings.TrimRight(baseURL, "/") + "/internal/v1/decisions",
-		key: key,
+		base: strings.TrimRight(baseURL, "/"),
+		key:  key,
 		// Long enough for a free-tier ingestion instance that is still waking up.
 		http: &http.Client{Timeout: 30 * time.Second},
 		now:  time.Now,
 	}, nil
 }
 
-type request struct {
+type decisionRequest struct {
 	UserID string `json:"user_id"`
 	models.Decision
 }
 
-// Record stores the decision; ErrAlreadyDecided if the conflict already has one.
+type linkDecisionRequest struct {
+	UserID string `json:"user_id"`
+	models.LinkDecision
+}
+
+// Record stores a conflict resolution; ErrAlreadyDecided if the conflict already has one.
 func (c *Client) Record(ctx context.Context, userID string, d models.Decision) error {
-	body, err := json.Marshal(request{UserID: userID, Decision: d})
+	return c.post(ctx, "/internal/v1/decisions", decisionRequest{UserID: userID, Decision: d})
+}
+
+// RecordLink stores a link answer; ErrAlreadyDecided if the pair already has one.
+func (c *Client) RecordLink(ctx context.Context, userID string, d models.LinkDecision) error {
+	return c.post(ctx, "/internal/v1/link-decisions", linkDecisionRequest{UserID: userID, LinkDecision: d})
+}
+
+func (c *Client) post(ctx context.Context, path string, payload any) error {
+	body, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("encoding decision: %w", err)
+		return fmt.Errorf("encoding %s request: %w", path, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("building decision request: %w", err)
+		return fmt.Errorf("building %s request: %w", path, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	c.key.Sign(req, body, c.now())
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("recording decision: %w", err)
+		return fmt.Errorf("calling %s: %w", path, err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {

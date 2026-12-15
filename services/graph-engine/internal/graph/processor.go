@@ -14,6 +14,8 @@ type Applier interface {
 	Apply(ctx context.Context, d Decomposition) (ApplyResult, error)
 	// ApplyDecision resolves a conflict; changed is false if it was already resolved or is gone.
 	ApplyDecision(ctx context.Context, userID string, d models.Decision) (changed bool, err error)
+	// ApplyLinkDecision records a link confirmation or rejection in the graph.
+	ApplyLinkDecision(ctx context.Context, userID string, d models.LinkDecision) (changed bool, err error)
 	// ReplaceUserGraph swaps the user's credentials for ds in one transaction.
 	ReplaceUserGraph(ctx context.Context, userID string, ds []Decomposition) ([]ApplyResult, error)
 }
@@ -47,6 +49,8 @@ func (p *Processor) Handle(ctx context.Context, msg models.QueueMessage) error {
 		return p.handleDecision(ctx, msg)
 	case models.SourceTypeReset:
 		return p.handleReset(ctx, msg)
+	case models.SourceTypeLink:
+		return p.handleLink(ctx, msg)
 	}
 	d, err := Decompose(msg)
 	if err != nil {
@@ -82,6 +86,23 @@ func (p *Processor) handleDecision(ctx context.Context, msg models.QueueMessage)
 	}
 	p.logger.Info("decision applied", "event_id", msg.EventID, "user_id", msg.UserID,
 		"conflict_id", d.ConflictID, "changed", changed)
+	return nil
+}
+
+func (p *Processor) handleLink(ctx context.Context, msg models.QueueMessage) error {
+	d, err := decodeLink(msg)
+	if err != nil {
+		return err
+	}
+	changed, err := p.store.ApplyLinkDecision(ctx, msg.UserID, d)
+	if err != nil {
+		return err
+	}
+	if changed && p.hooks.GraphChanged != nil {
+		p.hooks.GraphChanged(ctx, msg.UserID)
+	}
+	p.logger.Info("link decision applied", "event_id", msg.EventID, "user_id", msg.UserID,
+		"source_id", d.SourceID, "target_id", d.TargetID, "confirmed", d.Confirmed)
 	return nil
 }
 
@@ -133,6 +154,21 @@ func decodeReset(msg models.QueueMessage) ([]Decomposition, error) {
 		ds = append(ds, d)
 	}
 	return ds, nil
+}
+
+func decodeLink(msg models.QueueMessage) (models.LinkDecision, error) {
+	var d models.LinkDecision
+	raw, err := json.Marshal(msg.Payload)
+	if err == nil {
+		err = json.Unmarshal(raw, &d)
+	}
+	if err != nil {
+		return d, fmt.Errorf("%w: link decision payload: %v", ErrInvalidEvent, err)
+	}
+	if msg.UserID == "" || d.SourceID == "" || d.TargetID == "" || d.SourceID == d.TargetID {
+		return d, fmt.Errorf("%w: link decision needs a user and two different credentials", ErrInvalidEvent)
+	}
+	return d, nil
 }
 
 func decodeDecision(msg models.QueueMessage) (models.Decision, error) {

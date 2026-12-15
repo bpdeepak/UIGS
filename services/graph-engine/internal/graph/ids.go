@@ -32,3 +32,12 @@ func ConflictID(claimA, claimB string) string {
 	}
 	return derivedID("conflict", claimA, claimB)
 }
+
+// LinkPairID names a pair of credentials the same way whichever one comes first, so
+// a suggestion, a confirmation and a rejection all point at the same pair.
+func LinkPairID(credentialA, credentialB string) string {
+	if credentialB < credentialA {
+		credentialA, credentialB = credentialB, credentialA
+	}
+	return derivedID("link", credentialA, credentialB)
+}

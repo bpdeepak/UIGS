@@ -7,7 +7,12 @@ package gql
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
+
+	"github.com/uigs/graph-engine/internal/assistant"
+	"github.com/uigs/graph-engine/internal/intelclient"
 )
 
 // ProcessPendingEvents is the resolver for the processPendingEvents field.
@@ -32,6 +37,62 @@ func (r *mutationResolver) ResolveConflict(ctx context.Context, conflictID strin
 		return false, err
 	}
 	return r.resolveConflict(ctx, userID, conflictID, preferredClaimID)
+}
+
+// ConfirmLink is the resolver for the confirmLink field.
+func (r *mutationResolver) ConfirmLink(ctx context.Context, sourceID string, targetID string) (bool, error) {
+	return r.decideLink(ctx, sourceID, targetID, true)
+}
+
+// RejectLink is the resolver for the rejectLink field.
+func (r *mutationResolver) RejectLink(ctx context.Context, sourceID string, targetID string) (bool, error) {
+	return r.decideLink(ctx, sourceID, targetID, false)
+}
+
+// AskAssistant is the resolver for the askAssistant field.
+func (r *mutationResolver) AskAssistant(ctx context.Context, question string) (*AssistantAnswer, error) {
+	userID, err := currentUser(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if r.Assistant == nil {
+		return nil, codedError(assistant.ErrDisabled.Error(), "ASSISTANT_DISABLED")
+	}
+	asked := strings.TrimSpace(question)
+	if asked == "" || len(asked) > maxQuestionLen {
+		return nil, codedError("ask a question of at most 500 characters", "BAD_USER_INPUT")
+	}
+	answer, err := r.Assistant.Ask(ctx, userID, asked)
+	switch {
+	case errors.Is(err, assistant.ErrQuota):
+		return nil, codedError(assistant.ErrQuota.Error(), "ASSISTANT_QUOTA")
+	case errors.Is(err, assistant.ErrDisabled):
+		return nil, codedError(assistant.ErrDisabled.Error(), "ASSISTANT_DISABLED")
+	case errors.Is(err, intelclient.ErrAssistantBusy), errors.Is(err, intelclient.ErrAssistantDisabled):
+		return nil, codedError("the assistant is busy right now, try again in a minute", "ASSISTANT_BUSY")
+	case err != nil:
+		r.log().Error("assistant failed", "error", err, "user_id", userID)
+		return nil, codedError("the assistant could not answer, please try again", "INTERNAL_SERVER_ERROR")
+	}
+	out := &AssistantAnswer{
+		Answer:    answer.Answer,
+		Provider:  answer.Provider,
+		Proposals: make([]*LinkProposal, 0, len(answer.Proposals)),
+	}
+	for _, proposal := range answer.Proposals {
+		p := &LinkProposal{Kind: proposal.Kind}
+		if proposal.ConflictID != "" {
+			p.ConflictID = &proposal.ConflictID
+		}
+		if proposal.PreferredClaimID != "" {
+			p.PreferredClaimID = &proposal.PreferredClaimID
+		}
+		if proposal.Note != "" {
+			p.Note = &proposal.Note
+		}
+		out.Proposals = append(out.Proposals, p)
+	}
+	return out, nil
 }
 
 // Health is the resolver for the health field.
@@ -111,6 +172,42 @@ func (r *queryResolver) Conflicts(ctx context.Context, userID *string) ([]*Confl
 			ConflictID: c.ID, Attribute: c.Attribute,
 			ClaimAId: c.ClaimAID, ClaimAValue: c.ClaimAValue,
 			ClaimBId: c.ClaimBID, ClaimBValue: c.ClaimBValue,
+		})
+	}
+	return out, nil
+}
+
+// LinkSuggestions is the resolver for the linkSuggestions field.
+func (r *queryResolver) LinkSuggestions(ctx context.Context, limit *int) ([]*LinkSuggestion, error) {
+	userID, err := currentUser(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Suggestions are scored, not read: a generous cap keeps one request cheap on a
+	// free-tier scorer.
+	max := maxSuggestionBatch
+	if limit != nil {
+		max = *limit
+	}
+	if max < 1 || max > maxSuggestionBatch {
+		return nil, codedError("limit must be between 1 and 20", "BAD_USER_INPUT")
+	}
+	if r.Links == nil {
+		return []*LinkSuggestion{}, nil
+	}
+	suggestions, err := r.Links.Suggest(ctx, userID, max)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*LinkSuggestion, 0, len(suggestions))
+	for _, suggestion := range suggestions {
+		contributions := make([]*LinkContribution, 0, len(suggestion.Contributions))
+		for _, c := range suggestion.Contributions {
+			contributions = append(contributions, &LinkContribution{Feature: c.Feature, Value: c.Value, Weight: c.Weight})
+		}
+		out = append(out, &LinkSuggestion{
+			PairID: suggestion.PairID, SourceID: suggestion.SourceID, TargetID: suggestion.TargetID,
+			Score: suggestion.Score, Contributions: contributions,
 		})
 	}
 	return out, nil

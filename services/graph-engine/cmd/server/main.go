@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/uigs/graph-engine/internal/assistant"
 	"github.com/uigs/graph-engine/internal/cache"
 	"github.com/uigs/graph-engine/internal/config"
 	"github.com/uigs/graph-engine/internal/consumer"
@@ -21,6 +22,8 @@ import (
 	"github.com/uigs/graph-engine/internal/expiry"
 	"github.com/uigs/graph-engine/internal/gql"
 	"github.com/uigs/graph-engine/internal/graph"
+	"github.com/uigs/graph-engine/internal/intelclient"
+	"github.com/uigs/graph-engine/internal/links"
 	"github.com/uigs/graph-engine/internal/live"
 	"github.com/uigs/graph-engine/internal/server"
 	"github.com/uigs/pkg/auth"
@@ -72,23 +75,66 @@ func run(logger *slog.Logger) error {
 		hooks    graph.Hooks
 		hub      = live.NewHub(maxStreamsPerUser)
 		resolver = &gql.Resolver{Store: store, ManualProcessing: cfg.ManualProcessing, Logger: logger, Notify: hub.Notify}
+		linkSvc  *links.Service
+		askSvc   *assistant.Service
 	)
 	hooks.GraphChanged = func(_ context.Context, userID string) { hub.Notify(userID) }
+
+	var recorder *decisions.Client
 	if cfg.IngestionURL == "" {
 		logger.Warn("INGESTION_INTERNAL_URL not set: conflict resolutions are kept in Neo4j only and lost on a graph rebuild")
 	} else {
-		recorder, err := decisions.NewClient(cfg.IngestionURL, cfg.InternalSecret)
+		recorder, err = decisions.NewClient(cfg.IngestionURL, cfg.InternalSecret)
 		if err != nil {
 			return fmt.Errorf("decision recorder: %w", err)
 		}
 		resolver.Decisions = recorder
 	}
+
+	// The scorer and the assistant live in the Python service. Without its URL both
+	// features are off and everything else works as before.
+	var (
+		scorer links.Scorer
+		asker  assistant.Client
+	)
+	if cfg.IntelligenceURL == "" {
+		logger.Warn("INTELLIGENCE_URL not set: link suggestions and the assistant are off")
+	} else {
+		intel, err := intelclient.NewClient(cfg.IntelligenceURL, cfg.InternalSecret)
+		if err != nil {
+			return fmt.Errorf("intelligence client: %w", err)
+		}
+		scorer, asker = intel, intel
+	}
+	// A recorded decision is what makes an answer survive a graph rebuild, so the
+	// same client serves both: conflict resolutions and link answers.
+	var labels links.LabelRecorder
+	if recorder != nil {
+		labels = recorder
+	}
+	linkSvc = links.New(store, scorer, labels, nil, links.Config{
+		Threshold: cfg.LinkThreshold, MaxPairs: cfg.LinkMaxPairs,
+	}, logger)
+	askSvc = assistant.New(store, asker, nil, nil, assistant.Config{DailyQuota: cfg.AssistantQuota}, logger)
+	resolver.Links = linkSvc
+	resolver.Assistant = askSvc
+
 	if rdb := connectRedis(ctx, cfg.RedisURL, logger); rdb != nil {
 		defer rdb.Close()
 		graphCache := cache.New(rdb, time.Minute, logger)
 		resolver.Cache = graphCache
+		// The suggestion list and the assistant's answers belong to the graph that
+		// produced them, so a graph change drops them too.
+		linkSvc = links.New(store, scorer, labels, links.NewRedisCache(rdb, links.CacheTTL, logger), links.Config{
+			Threshold: cfg.LinkThreshold, MaxPairs: cfg.LinkMaxPairs,
+		}, logger)
+		askSvc = assistant.New(store, asker, assistant.NewRedisBudget(rdb), assistant.NewRedisCache(rdb, logger),
+			assistant.Config{DailyQuota: cfg.AssistantQuota}, logger)
+		resolver.Links = linkSvc
+		resolver.Assistant = askSvc
 		changed := func(ctx context.Context, userID string) {
 			graphCache.Invalidate(ctx, userID)
+			linkSvc.Invalidate(ctx, userID)
 			hub.Notify(userID)
 		}
 		scheduler := expiry.New(rdb, store, changed, logger)
