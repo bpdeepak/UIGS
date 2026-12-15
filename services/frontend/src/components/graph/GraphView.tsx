@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import type { Fact, IdentityDocument } from '@/lib/identity';
@@ -22,6 +22,17 @@ export function GraphView({ graph, documents, conflicts, facts, compact, classNa
   const [selectedId, setSelectedId] = useState<string>();
   const narrow = useMediaQuery('(max-width: 767px)');
   const selected = graph.nodes.find((n) => n.nodeId === selectedId);
+
+  // Escape closes the details panel, so the keyboard can dismiss it without
+  // hunting for the close button.
+  useEffect(() => {
+    if (!selectedId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedId(undefined);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedId]);
 
   return (
     <div className={clsx('flex flex-col', !compact && 'md:flex-row', className)}>

@@ -92,7 +92,7 @@ export function describe(event: AuditEvent, documents: IdentityDocument[], revea
       return { title: 'Signed in with Google', detail: typeof payload.email === 'string' ? payload.email : undefined };
     case 'DECISION': {
       const kept = findClaim(documents, String(payload.preferred_claim_id ?? ''));
-      if (!kept) return { title: 'Settled a conflict', detail: 'Those credentials are no longer in your graph' };
+      if (!kept) return { title: 'Settled a conflict', detail: 'Since replaced in your graph' };
       const { attribute, value } = kept.claim;
       return {
         title: `Settled ${attributeLabel(attribute).toLowerCase()}`,

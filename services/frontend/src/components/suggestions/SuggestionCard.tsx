@@ -1,6 +1,7 @@
 'use client';
 
 import { Check, X } from 'lucide-react';
+import clsx from 'clsx';
 import { CredentialDocument } from '@/components/document/CredentialDocument';
 import { PrivateValue } from '@/components/privacy/Privacy';
 import { buttonClass } from '@/components/ui/button';
@@ -15,6 +16,8 @@ interface SuggestionCardProps {
   onDecide: (confirmed: boolean) => void;
   /** This pair's answer is being saved. */
   busy?: boolean;
+  /** The pair the keyboard is on. */
+  focused?: boolean;
   /** Why this pair's answer failed, if it did. */
   error?: string;
 }
@@ -23,13 +26,19 @@ interface SuggestionCardProps {
  * One suggested pair: the two credentials, the facts they agree on, the scorer's
  * reasons with the weight of each, and the two answers that settle it.
  */
-export function SuggestionCard({ suggestion, left, right, onDecide, busy, error }: SuggestionCardProps) {
+export function SuggestionCard({ suggestion, left, right, onDecide, busy, focused, error }: SuggestionCardProps) {
   const { supports, against } = reasons(suggestion);
   const shared = sharedClaims(left, right);
   const pair = pairLabel(left, right);
 
   return (
-    <article className="enter rounded-xl bg-surface p-5 ring-1 ring-line md:p-6">
+    <article
+      aria-current={focused ? 'true' : undefined}
+      className={clsx(
+        'enter rounded-xl bg-surface p-5 ring-1 ring-line transition-shadow duration-150 md:p-6',
+        focused && 'ring-2 ring-accent/60',
+      )}
+    >
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
           <p className="font-mono text-xs leading-4 text-ink-3">Suggested pair</p>

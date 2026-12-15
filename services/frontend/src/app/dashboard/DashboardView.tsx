@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
+import { AssistantPanel } from '@/components/assistant/AssistantPanel';
 import { CredentialDocument } from '@/components/document/CredentialDocument';
+import { SinceLastVisit } from '@/components/dashboard/SinceLastVisit';
 import { GraphView } from '@/components/graph/GraphView';
 import { Header } from '@/components/layout/Header';
 import { FactTable } from '@/components/profile/FactTable';
@@ -21,6 +23,8 @@ export function DashboardView() {
   return (
     <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-5 py-6 md:px-8 md:py-8">
       <Header title="Dashboard" onRefresh={refetch} isRefreshing={isFetching} showAdd />
+
+      {!isLoading && !error && graph && documents.length > 0 && <SinceLastVisit />}
 
       {isLoading ? (
         <Loading label="Loading your credentials">
@@ -53,7 +57,7 @@ export function DashboardView() {
             <h2 id="documents" className="text-lg leading-6 font-medium">
               Your credentials
             </h2>
-            <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(264px,1fr))] gap-4 max-sm:-mx-5 max-sm:flex max-sm:snap-x max-sm:scroll-px-5 max-sm:overflow-x-auto max-sm:px-5 max-sm:pb-6">
+            <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(264px,1fr))] items-start gap-4 max-sm:-mx-5 max-sm:flex max-sm:snap-x max-sm:scroll-px-5 max-sm:overflow-x-auto max-sm:px-5 max-sm:pb-6">
               {documents.map((document) => (
                 <CredentialDocument key={document.id} document={document} maxClaims={3} className="max-sm:w-[280px] max-sm:shrink-0 max-sm:snap-start" />
               ))}
@@ -93,6 +97,8 @@ export function DashboardView() {
               />
             </section>
           </div>
+
+          <AssistantPanel className="mt-10" />
         </div>
       )}
     </div>

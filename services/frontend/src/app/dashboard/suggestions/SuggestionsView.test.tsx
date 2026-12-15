@@ -163,6 +163,40 @@ describe('SuggestionsView', () => {
     expect(screen.getByText('Same person?')).toBeTruthy();
   });
 
+  it('answers the selected pair from the keyboard', async () => {
+    const second: LinkSuggestion = { ...suggestion, pairId: 'job|gov', targetId: 'gov', score: 0.81 };
+    const api = mockApi(
+      {
+        'graphql:linkSuggestions': suggestionsRoute([suggestion, second]),
+        'graphql:rejectLink': () => json(200, { data: { rejectLink: true } }),
+      },
+      graph,
+    );
+    renderInDashboard(<SuggestionsView />);
+
+    // The first pair is selected on arrival, so J moves to the second before N answers it.
+    await screen.findAllByText('Same person?');
+    fireEvent.keyDown(window, { key: 'j' });
+    fireEvent.keyDown(window, { key: 'n' });
+
+    await screen.findByText(/^Not the same person: /);
+    expect(sent(api, '/graphql').filter((body) => body.query.includes('rejectLink')).map((b) => b.variables)).toEqual([
+      { sourceId: 'job', targetId: 'gov' },
+    ]);
+  });
+
+  it('leaves shortcuts alone when a modifier is held', async () => {
+    const api = mockApi({ 'graphql:linkSuggestions': suggestionsRoute([suggestion]) }, graph);
+    renderInDashboard(<SuggestionsView />);
+
+    await screen.findByText('Same person?');
+    fireEvent.keyDown(window, { key: 'y', metaKey: true });
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+
+    expect(sent(api, '/graphql').filter((body) => body.query.includes('confirmLink'))).toHaveLength(0);
+    expect(sent(api, '/graphql').filter((body) => body.query.includes('rejectLink'))).toHaveLength(0);
+  });
+
   it('explains an empty list instead of showing nothing', async () => {
     mockApi({ 'graphql:linkSuggestions': suggestionsRoute([]) }, graph);
     renderInDashboard(<SuggestionsView />);

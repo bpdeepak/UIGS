@@ -85,3 +85,18 @@ export const REJECT_LINK = `
     rejectLink(sourceId: $sourceId, targetId: $targetId)
   }
 `;
+
+export const ASK_ASSISTANT = `
+  mutation AskAssistant($question: String!) {
+    askAssistant(question: $question) {
+      answer
+      provider
+      proposals {
+        kind
+        conflictId
+        preferredClaimId
+        note
+      }
+    }
+  }
+`;

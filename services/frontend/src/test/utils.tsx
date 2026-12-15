@@ -77,6 +77,7 @@ export function mockApi(routes: Record<string, Handler>, graph?: IdentityGraph, 
         'linkSuggestions',
         'confirmLink',
         'rejectLink',
+        'askAssistant',
       ].find((op) => query.includes(op))}`;
     }
     const handler = all[key];
