@@ -24,6 +24,7 @@ from typing import Protocol
 import httpx
 
 from app.config import Settings
+from app.features import canonical
 from app.pseudonymize import Pseudonymizer
 from app.schemas import AskResponse, GraphContext, Proposal
 
@@ -246,9 +247,10 @@ class Assistant:
         if not self.providers:
             raise ProviderError("no provider configured")
         hidden = Pseudonymizer()
-        # The question is pseudonymised too: people type their own email into it.
-        asked = hidden.hide("question", question)
+        # Render first, so the values in the graph are the ones the question is scrubbed
+        # against: people type their own email into a question.
         rendered = _render_context(context, hidden)
+        asked = hidden.hide_known(question)
         # Counts only, never values: this is how a support log answers "did the graph
         # context actually arrive, and was it empty?" without exposing the data.
         logger.info(
@@ -261,7 +263,8 @@ class Assistant:
             try:
                 # Each provider starts from the original messages: a provider that
                 # failed half way must not leave its partial conversation behind.
-                return await self._run(provider, list(messages), hidden, context)
+                answer = await self._run(provider, list(messages), hidden, context)
+                return _rescue(answer, asked, context, hidden)
             except ProviderError as err:
                 # The provider's own words are in the message: without them a bad model
                 # name and a rate limit look the same in the logs.
@@ -434,6 +437,59 @@ def _usable(parsed: dict) -> bool:
 def _short(text: str, limit: int = 200) -> str:
     """The reply's own words, one line, for the log."""
     return " ".join(text.split())[:limit]
+
+
+# _REFUSALS are the shapes a model uses when it decides it cannot answer. They are
+# checked against the answer text, because a model that has the value in front of it
+# can still decide the value is missing.
+_REFUSALS = (
+    "your credentials do not state that",
+    "no credential states",
+    "i do not have",
+    "i don't have",
+    "not enough information",
+)
+
+
+def _rescue(answer: AskResponse, question: str, context: GraphContext, hidden: Pseudonymizer) -> AskResponse:
+    """Replace a refusal with the answer the context already holds.
+
+    A question naming one attribute the context carries has a factual answer, and it
+    is the answer the user asked for. When the model refuses anyway, reading the
+    context here is both more useful and honest: if the attribute is not there, the
+    refusal stands, and if it is, the user gets it.
+    """
+    text = answer.answer.strip().lower()
+    if not any(text.startswith(refusal) or refusal in text for refusal in _REFUSALS):
+        return answer
+    direct = _direct_answer(question, context, hidden)
+    if direct is None:
+        return answer
+    # The direct answer quotes placeholders, so it is restored the same way a model
+    # answer is: the user reads their own values.
+    return AskResponse(answer=hidden.restore(direct), provider=answer.provider, proposals=answer.proposals)
+
+
+def _direct_answer(question: str, context: GraphContext, hidden: Pseudonymizer) -> str | None:
+    """Answer a question that names one attribute the context carries, without a model."""
+    words = {w for w in re.split(r"[^a-z0-9]+", question.lower()) if w and w not in _STOPWORDS}
+    if not words:
+        return None
+    asked_conflict = words & {"disagree", "conflict", "conflicts", "contradict", "differ", "different"}
+    if asked_conflict and context.conflicts:
+        lines = []
+        for conflict in context.conflicts:
+            a = hidden.hide(conflict.attribute, conflict.claim_a_value)
+            b = hidden.hide(conflict.attribute, conflict.claim_b_value)
+            lines.append(f"{_plain(conflict.attribute)}: {a} in one credential and {b} in another")
+        return "Your credentials disagree about " + "; ".join(lines) + "."
+
+    matches = [a for a in context.attributes if canonical(a) in words or any(w in canonical(a) for w in words)]
+    if len(matches) != 1:
+        return None
+    attribute = matches[0]
+    value = hidden.hide(attribute, context.attributes[attribute])
+    return f"Your {_plain(attribute)} is {value}."
 
 
 def _proposals(raw: object, hidden: Pseudonymizer, context: GraphContext) -> list[Proposal]:

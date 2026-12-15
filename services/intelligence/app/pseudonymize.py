@@ -53,6 +53,20 @@ class Pseudonymizer:
         self._back[placeholder] = value
         return placeholder
 
+    def hide_known(self, text: str) -> str:
+        """Replace values this request already hid, without inventing placeholders.
+
+        This is for text the user typed. Hiding a whole question would replace the
+        entire sentence with one placeholder and leave the model with no question at
+        all, which is what made every question come back as "your credentials do not
+        state that". Only values already in the graph slice are substituted, and
+        longest first so one value that contains another does not win.
+        """
+        for value, placeholder in sorted(self._forward.items(), key=lambda item: -len(item[0])):
+            if value.strip():
+                text = text.replace(value, placeholder)
+        return text
+
     def hide_attributes(self, attributes: dict[str, str]) -> dict[str, str]:
         """Hide every value of an attribute map."""
         return {attribute: self.hide(attribute, str(value)) for attribute, value in attributes.items()}

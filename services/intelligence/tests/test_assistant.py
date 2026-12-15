@@ -267,3 +267,22 @@ def test_the_prompt_answers_with_placeholders_rather_than_refusing():
 def test_an_answer_that_quotes_a_placeholder_is_restored():
     provider = ScriptedProvider([json.dumps({"answer": "Your name is <NAME_1>.", "proposals": []})])
     assert ask(Assistant(providers=[provider])).answer == "Your name is B P Deepak."
+
+
+def test_a_refusal_is_replaced_by_the_value_the_context_holds():
+    # The model refused even though the name was in the context; the user still gets it.
+    provider = ScriptedProvider([json.dumps({"answer": "Your credentials do not state that.", "proposals": []})])
+    answer = ask(Assistant(providers=[provider]), "What is my name?")
+    assert answer.answer == "Your name is B P Deepak."
+
+
+def test_a_refusal_stands_when_the_context_really_lacks_the_attribute():
+    provider = ScriptedProvider([json.dumps({"answer": "Your credentials do not state that.", "proposals": []})])
+    answer = ask(Assistant(providers=[provider]), "What is my passport number?")
+    assert answer.answer == "Your credentials do not state that."
+
+
+def test_a_conflict_question_is_answered_from_the_context():
+    provider = ScriptedProvider([json.dumps({"answer": "I do not have enough information.", "proposals": []})])
+    answer = ask(Assistant(providers=[provider]), "What do my credentials disagree about?")
+    assert "dateOfBirth" in answer.answer and "disagree about" in answer.answer
