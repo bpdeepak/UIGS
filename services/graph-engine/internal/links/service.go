@@ -109,6 +109,13 @@ func (s *Service) Suggest(ctx context.Context, userID string, limit int) ([]grap
 	}
 
 	result, err := s.scorer.Score(ctx, graph.Pairs(candidates), s.cfg.Threshold)
+	if errors.Is(err, intelclient.ErrRejected) {
+		// A rejected request means the two services disagree about the contract or the
+		// secret, which will not fix itself. Say so: the alternative is a panel that
+		// looks like "nothing to suggest" for ever.
+		s.log().Error("link scoring rejected by the intelligence service", "user_id", userID, "error", err)
+		return nil, fmt.Errorf("scoring links: %w", err)
+	}
 	if err != nil {
 		// The scorer sleeps on the free plan. Show the last answer instead of an
 		// error, and try again on the next request.

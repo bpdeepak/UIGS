@@ -25,6 +25,12 @@ var ErrAssistantBusy = errors.New("assistant is busy")
 // ErrAssistantDisabled means no model key is configured on the service.
 var ErrAssistantDisabled = errors.New("assistant is disabled")
 
+// ErrRejected means the intelligence service refused the request itself: a wrong
+// secret, a body it will not parse, a contract the two services no longer share. It
+// does not fix itself the way a timeout does, so callers surface it instead of
+// falling back to the last good answer.
+var ErrRejected = errors.New("intelligence service rejected the request")
+
 var errUnexpectedStatus = errors.New("unexpected response from intelligence")
 
 // maxResponseBody bounds what a broken or hostile service can make us buffer. A
@@ -102,6 +108,9 @@ func (c *Client) post(ctx context.Context, path string, payload, out any) error 
 		return ErrAssistantBusy
 	case resp.StatusCode == http.StatusServiceUnavailable:
 		return ErrAssistantDisabled
+	case resp.StatusCode >= 400 && resp.StatusCode < 500:
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("%w: %d %s", ErrRejected, resp.StatusCode, msg)
 	case resp.StatusCode != http.StatusOK:
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("%w: %d %s", errUnexpectedStatus, resp.StatusCode, msg)

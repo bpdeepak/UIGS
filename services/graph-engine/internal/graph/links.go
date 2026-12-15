@@ -59,6 +59,15 @@ type LinkRef struct {
 	TargetID string
 }
 
+// Sorted puts the pair in one order, so "a then b" and "b then a" are the same pair
+// and cannot become two edges.
+func (r LinkRef) Sorted() LinkRef {
+	if r.TargetID < r.SourceID {
+		return LinkRef{SourceID: r.TargetID, TargetID: r.SourceID}
+	}
+	return r
+}
+
 // Candidates builds the pairs worth scoring: credentials that share at least one
 // attribute value and that the user has not already answered, best first.
 //

@@ -54,7 +54,7 @@ func (s *Store) LinkableCredentials(ctx context.Context, userID string) ([]Linka
 // by LinkPairID, so they are not suggested again.
 func (s *Store) DecidedLinks(ctx context.Context, userID string) (map[string]bool, error) {
 	res, err := neo4j.ExecuteQuery(ctx, s.driver, `
-		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(a:Credential)-[r]->(b:Credential)
+		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(a:Credential)-[r]-(b:Credential)
 		WHERE type(r) IN $kinds
 		RETURN DISTINCT a.node_id AS source, b.node_id AS target`,
 		map[string]any{"user_id": userID, "kinds": linkEdgeKinds}, neo4j.EagerResultTransformer,
@@ -116,7 +116,7 @@ func (s *Store) CheckLink(ctx context.Context, userID, sourceID, targetID string
 	res, err := neo4j.ExecuteQuery(ctx, s.driver, `
 		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(a:Credential {node_id: $source})
 		MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(b:Credential {node_id: $target})
-		OPTIONAL MATCH (a)-[r]->(b)
+		OPTIONAL MATCH (a)-[r]-(b)
 		WHERE type(r) IN $kinds
 		RETURN a.node_id AS source, b.node_id AS target, count(r) AS decided`,
 		map[string]any{"user_id": userID, "source": sourceID, "target": targetID, "kinds": linkEdgeKinds},
@@ -131,7 +131,7 @@ func (s *Store) CheckLink(ctx context.Context, userID, sourceID, targetID string
 	if decided, _ := m["decided"].(int64); decided > 0 {
 		return LinkRef{}, ErrLinkAlreadyDecided
 	}
-	return LinkRef{SourceID: asString(m["source"]), TargetID: asString(m["target"])}, nil
+	return LinkRef{SourceID: asString(m["source"]), TargetID: asString(m["target"])}.Sorted(), nil
 }
 
 // The two answers differ only in the edge they write, so each is a fixed query
@@ -139,22 +139,26 @@ func (s *Store) CheckLink(ctx context.Context, userID, sourceID, targetID string
 const confirmLinkQuery = `
 	MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(a:Credential {node_id: $source})
 	MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(b:Credential {node_id: $target})
+	OPTIONAL MATCH (a)-[existing:CONFIRMED_SAME {edge_id: $edge_id}]->(b)
+	WITH a, b, existing IS NOT NULL AS existed
 	MERGE (a)-[r:CONFIRMED_SAME {edge_id: $edge_id}]->(b)
 	ON CREATE SET r.confirmed_at = datetime(), r.confidence = 1.0
-	WITH a, b
-	OPTIONAL MATCH (a)-[old:LIKELY_SAME]->(b)
+	WITH a, b, existed
+	OPTIONAL MATCH (a)-[old:LIKELY_SAME]-(b)
 	DELETE old
-	RETURN count(*) AS rows`
+	RETURN existed`
 
 const rejectLinkQuery = `
 	MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(a:Credential {node_id: $source})
 	MATCH (:User {node_id: $user_id})<-[:BELONGS_TO]-(b:Credential {node_id: $target})
+	OPTIONAL MATCH (a)-[existing:LINK_REJECTED {edge_id: $edge_id}]->(b)
+	WITH a, b, existing IS NOT NULL AS existed
 	MERGE (a)-[r:LINK_REJECTED {edge_id: $edge_id}]->(b)
 	ON CREATE SET r.rejected_at = datetime()
-	WITH a, b
-	OPTIONAL MATCH (a)-[old:LIKELY_SAME]->(b)
+	WITH a, b, existed
+	OPTIONAL MATCH (a)-[old:LIKELY_SAME]-(b)
 	DELETE old
-	RETURN count(*) AS rows`
+	RETURN existed`
 
 // ApplyLinkDecision records the user's answer in the graph: CONFIRMED_SAME when they
 // confirmed the pair, LINK_REJECTED when they did not. It is idempotent, so a replayed
@@ -164,17 +168,20 @@ func (s *Store) ApplyLinkDecision(ctx context.Context, userID string, d models.L
 	if d.Confirmed {
 		kind, query = "CONFIRMED_SAME", confirmLinkQuery
 	}
+	ref := LinkRef{SourceID: d.SourceID, TargetID: d.TargetID}.Sorted()
 	res, err := neo4j.ExecuteQuery(ctx, s.driver, query,
 		map[string]any{
-			"user_id": userID, "source": d.SourceID, "target": d.TargetID,
-			"edge_id": EdgeID(kind, d.SourceID, d.TargetID),
+			"user_id": userID, "source": ref.SourceID, "target": ref.TargetID,
+			"edge_id": EdgeID(kind, ref.SourceID, ref.TargetID),
 		}, neo4j.EagerResultTransformer)
 	if err != nil {
 		return false, fmt.Errorf("recording link decision: %w", err)
 	}
-	rows, _ := res.Records[0].Get("rows")
-	n, _ := rows.(int64)
-	return n > 0, nil
+	if len(res.Records) == 0 {
+		return false, nil // a credential is no longer in the graph: nothing to change
+	}
+	existed, _ := res.Records[0].Get("existed")
+	return existed != true, nil
 }
 
 // AssistantContext builds the graph slice an assistant question needs: one value per
@@ -212,7 +219,8 @@ func (s *Store) AssistantContext(ctx context.Context, userID string) (models.Ask
 	for _, conflict := range conflicts {
 		out.Conflicts = append(out.Conflicts, models.AskConflict{
 			ConflictID: conflict.ID, Attribute: conflict.Attribute,
-			ClaimAValue: conflict.ClaimAValue, ClaimBValue: conflict.ClaimBValue,
+			ClaimAID: conflict.ClaimAID, ClaimAValue: conflict.ClaimAValue,
+			ClaimBID: conflict.ClaimBID, ClaimBValue: conflict.ClaimBValue,
 		})
 	}
 	return out, nil
