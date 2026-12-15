@@ -63,6 +63,34 @@ def recall_at_threshold(scores: list[float], labels: list[int], threshold: float
     return sum(1 for i in positives if scores[i] >= threshold) / len(positives)
 
 
+def average_precision(scores: list[float], labels: list[int]) -> float:
+    """Area under the precision-recall curve, the summary that survives a low base rate.
+
+    AUC barely moves when the positives get rare; average precision falls with them,
+    which is why the prevalence report leans on it.
+    """
+    positives = sum(labels)
+    if positives == 0:
+        return 0.0
+    ranked = sorted(zip(scores, labels), key=lambda pair: pair[0], reverse=True)
+    total = 0.0
+    hits = 0
+    index = 0
+    while index < len(ranked):
+        # A tie group is one threshold, not an ordering. Splitting a group would let
+        # arbitrary tie order decide the score, which is how a blind scorer ends up
+        # looking perfect.
+        end = index
+        before = hits
+        while end < len(ranked) and ranked[end][0] == ranked[index][0]:
+            hits += ranked[end][1]
+            end += 1
+        precision = hits / end
+        total += ((hits - before) / positives) * precision
+        index = end
+    return total
+
+
 def evaluate(name: str, scores: list[float], labels: list[int], threshold: float) -> dict:
     return {
         "model": name,
