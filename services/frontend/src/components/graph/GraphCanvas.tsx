@@ -53,12 +53,24 @@ export function GraphCanvas({ graph, documents, conflicts, selectedId, onSelect,
     cy.on('mouseout', 'node', () => (container.style.cursor = ''));
     cyRef.current = cy;
 
-    const observer = new ResizeObserver(() => {
-      cy.resize();
+    const fitToVisible = () => {
+      if (!cyRef.current || cy.destroyed()) return;
+      const rect = container.getBoundingClientRect();
+      // On a short viewport the canvas can run past the bottom of the window, and a
+      // fit into the whole canvas leaves the lowest claims off screen. Trim the
+      // canvas to the visible part before fitting.
+      const visible = window.innerHeight - rect.top - 8;
+      if (visible > 240 && rect.height > visible + 1) {
+        container.style.height = `${Math.round(visible)}px`;
+        cy.resize();
+      }
       cy.fit(undefined, FIT_PADDING);
-    });
+    };
+    const observer = new ResizeObserver(() => fitToVisible());
     observer.observe(container);
+    window.addEventListener('resize', fitToVisible);
     return () => {
+      window.removeEventListener('resize', fitToVisible);
       observer.disconnect();
       cy.destroy();
       cyRef.current = null;

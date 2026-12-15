@@ -60,7 +60,7 @@ export function wakeGraphEngine(): void {
 
 export interface AuditEvent {
   event_id: string;
-  source_type: 'VC' | 'OIDC' | 'MANUAL' | 'DECISION' | 'RESET';
+  source_type: 'VC' | 'OIDC' | 'MANUAL' | 'DECISION' | 'LINK' | 'RESET';
   raw_payload: unknown;
   created_at: string;
 }

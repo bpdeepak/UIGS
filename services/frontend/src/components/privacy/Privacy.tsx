@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState } from 'react';
+import { Eye } from 'lucide-react';
 import { attributeLabel, formatValue, isPrivate, MASK } from '@/lib/identity';
 
 interface Privacy {
@@ -34,10 +35,12 @@ export function PrivateValue({ attribute, value }: { attribute: string; value: s
         setShown(true);
       }}
       aria-label={`Show ${attributeLabel(attribute).toLowerCase()}`}
-      title="Show"
-      className="rounded-sm tracking-[0.15em] text-ink-3 transition-colors duration-150 hover:text-ink"
+      title={`Show ${attributeLabel(attribute).toLowerCase()}`}
+      className="group inline-flex items-center gap-1 rounded-sm text-ink-3 underline decoration-dotted decoration-ink-3 underline-offset-2 transition-colors duration-150 hover:text-ink hover:decoration-ink"
     >
-      {MASK}
+      <span className="tracking-[0.15em]">{MASK}</span>
+      {/* The mask used to be a button with nothing to say it could be pressed. */}
+      <Eye aria-hidden size={12} strokeWidth={1.5} className="shrink-0" />
     </button>
   );
 }

@@ -24,11 +24,16 @@ export function GraphPageView() {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col border-t border-line bg-surface">
+        {error && graph && (
+          <p role="alert" className="mx-5 mt-4 rounded-lg bg-stamp-wash px-4 py-3 text-sm leading-5 text-stamp md:mx-8">
+            Could not refresh: {error.message}. The graph below is from your last successful check.
+          </p>
+        )}
         {isLoading ? (
           <Loading label="Loading your graph">
             <WakingNotice />
           </Loading>
-        ) : error ? (
+        ) : error && !graph ? (
           <ErrorState title="Your graph could not be loaded" message={error.message} onRetry={refetch} />
         ) : !graph || documents.length === 0 ? (
           <EmptyState

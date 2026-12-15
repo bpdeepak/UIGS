@@ -105,4 +105,15 @@ describe('AssistantPanel', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('busy right now');
     expect(screen.getByLabelText(/your question/i)).toHaveProperty('disabled', false);
   });
+  it('brings the example questions back once the box is empty again', async () => {
+    mockApi({ 'graphql:askAssistant': answered() });
+    renderInDashboard(<AssistantPanel />);
+
+    await userEvent.type(screen.getByLabelText(/your question/i), 'What disagrees?');
+    await userEvent.click(screen.getByRole('button', { name: /ask/i }));
+    await screen.findByText(/Government ID and University degree/);
+
+    // The answer used to hide the examples for good: they were keyed off "no reply".
+    expect(await screen.findByRole('button', { name: 'Which of my credentials is out of date?' })).toBeTruthy();
+  });
 });

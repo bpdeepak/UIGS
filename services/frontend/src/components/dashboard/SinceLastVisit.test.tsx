@@ -49,4 +49,12 @@ describe('SinceLastVisit', () => {
     expect(screen.queryByText(/credentials added/)).toBeNull();
     expect(readLastVisit()).not.toBe('2026-12-14T10:00:00Z');
   });
+  it('writes a baseline on the first visit, so the next one has something to compare', async () => {
+    mockApi({});
+    renderInDashboard(<SinceLastVisit />);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Nothing used to write this except the "Got it" button, so the line could never
+    // appear on a return visit.
+    expect(readLastVisit()).not.toBeNull();
+  });
 });

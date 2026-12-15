@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Clock } from 'lucide-react';
 import { fetchActivity } from '@/lib/api-client';
@@ -9,6 +9,7 @@ import {
   lastVisitServerSnapshot,
   lastVisitSnapshot,
   markVisited,
+  readLastVisit,
   summariseSince,
   summariseText,
   subscribeLastVisit,
@@ -25,6 +26,16 @@ import {
 export function SinceLastVisit() {
   const since = useSyncExternalStore(subscribeLastVisit, lastVisitSnapshot, lastVisitServerSnapshot);
   const [dismissed, setDismissed] = useState(false);
+
+  // Nothing used to write a baseline except "Got it", so there was never anything to
+  // compare against and this line could not render. The first visit writes one, and
+  // the end of every visit moves it, so the next visit has something to report.
+  useEffect(() => {
+    if (readLastVisit() === null) markVisited();
+    const onHide = () => markVisited();
+    window.addEventListener('pagehide', onHide);
+    return () => window.removeEventListener('pagehide', onHide);
+  }, []);
   const activity = useQuery({ queryKey: ['activity'], queryFn: fetchActivity, enabled: since !== null });
 
   const summary = useMemo(

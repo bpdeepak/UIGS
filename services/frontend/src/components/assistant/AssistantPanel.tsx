@@ -24,6 +24,9 @@ export function AssistantPanel({ className }: { className?: string }) {
     const trimmed = text.trim();
     if (trimmed.length === 0 || ask.isPending) return;
     askQuestion(trimmed);
+    // The question is shown with the answer, so the box is free for the next one and
+    // the examples come back.
+    setQuestion('');
   };
 
   return (
@@ -67,7 +70,7 @@ export function AssistantPanel({ className }: { className?: string }) {
         </button>
       </form>
 
-      {!reply && !ask.isPending && !failure && (
+      {!ask.isPending && !failure && question.trim() === '' && (
         <ul className="mt-3 flex flex-wrap gap-2">
           {EXAMPLE_QUESTIONS.map((example) => (
             <li key={example}>

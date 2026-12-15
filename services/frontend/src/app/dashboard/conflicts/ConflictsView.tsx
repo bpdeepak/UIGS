@@ -8,13 +8,11 @@ import { WakingNotice } from '@/components/session/WakingNotice';
 import { EmptyState, ErrorState, Loading } from '@/components/ui/PageState';
 import { buttonClass } from '@/components/ui/button';
 import { useGraph } from '@/hooks/useGraph';
-import { attributeLabel, displayValue, type Dispute } from '@/lib/identity';
-import { usePrivacy } from '@/components/privacy/Privacy';
+import { attributeLabel, formatValue, type Dispute } from '@/lib/identity';
 
 export function ConflictsView() {
   const { disputes, documents, isLoading, isFetching, error, refetch, resolve, isResolving, resolveError } = useGraph();
   const [kept, setKept] = useState<string | null>(null);
-  const { revealed } = usePrivacy();
 
   const keep = (dispute: Dispute, side: number) => {
     const { value, choices } = dispute.sides[side];
@@ -23,7 +21,7 @@ export function ConflictsView() {
       onSuccess: (changed) =>
         setKept(
           changed
-            ? `${attributeLabel(dispute.attribute)} settled as ${displayValue(dispute.attribute, value, revealed)}`
+            ? `${attributeLabel(dispute.attribute)} settled as ${formatValue(value)}`
             : `${attributeLabel(dispute.attribute)} was already settled elsewhere`,
         ),
     });

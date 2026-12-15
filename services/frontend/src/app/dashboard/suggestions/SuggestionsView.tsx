@@ -106,9 +106,17 @@ export function SuggestionsView() {
         {notice && <p className="mt-6 rounded-lg bg-accent-wash px-4 py-3 text-sm leading-5 text-accent-ink">{notice}</p>}
       </div>
 
+      {/* A refresh that fails used to spin, stop, and say nothing while the old pairs
+          stayed on screen looking current. */}
+      {error && suggestions.length > 0 && (
+        <p role="alert" className="mt-6 rounded-lg bg-stamp-wash px-4 py-3 text-sm leading-5 text-stamp">
+          Could not refresh: {error.message}. The pairs below are from your last successful check.
+        </p>
+      )}
+
       {isLoading ? (
         <ScoringSkeleton />
-      ) : error ? (
+      ) : error && suggestions.length === 0 ? (
         <ErrorState title="Suggestions could not be loaded" message={error.message} onRetry={refetch} />
       ) : suggestions.length === 0 ? (
         <EmptyState
