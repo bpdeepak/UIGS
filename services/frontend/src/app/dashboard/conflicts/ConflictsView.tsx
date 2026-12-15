@@ -39,11 +39,11 @@ export function ConflictsView() {
       />
 
       <div role="status">
-        {kept && <p className="mt-6 rounded-lg bg-accent-wash px-4 py-3 text-sm leading-5 text-accent-deep">{kept}</p>}
+        {kept && <p className="mt-6 rounded-lg bg-accent-wash px-4 py-3 text-sm leading-5 text-accent-ink">{kept}</p>}
       </div>
       {resolveError && (
         <p role="alert" className="mt-6 rounded-lg bg-stamp-wash px-4 py-3 text-sm leading-5 text-stamp">
-          The conflict is still open: {resolveError.message}
+          Not everything was saved: {resolveError.message}. The list below shows what did.
         </p>
       )}
 
