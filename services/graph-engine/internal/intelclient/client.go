@@ -1,0 +1,129 @@
+// Package intelclient calls the intelligence service for link scores and assistant
+// answers. Requests are HMAC-signed with the shared internal secret, the same scheme
+// the Go services use for their own internal calls.
+package intelclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/uigs/pkg/auth"
+	"github.com/uigs/pkg/models"
+)
+
+// ErrAssistantBusy means the model is rate limited or its provider is down. On a
+// free tier that is a normal state, so the caller shows a notice, not an error.
+var ErrAssistantBusy = errors.New("assistant is busy")
+
+// ErrAssistantDisabled means no model key is configured on the service.
+var ErrAssistantDisabled = errors.New("assistant is disabled")
+
+// ErrRejected means the intelligence service refused the request itself: a wrong
+// secret, a body it will not parse, a contract the two services no longer share. It
+// does not fix itself the way a timeout does, so callers surface it instead of
+// falling back to the last good answer.
+var ErrRejected = errors.New("intelligence service rejected the request")
+
+var errUnexpectedStatus = errors.New("unexpected response from intelligence")
+
+// maxResponseBody bounds what a broken or hostile service can make us buffer. A
+// scored batch is a few hundred pairs; a megabyte is far more than that and small
+// enough that a runaway response cannot exhaust a 512 MB instance.
+const maxResponseBody = 1 << 20
+
+// ScoreResult is the scorer's answer for a batch of pairs.
+type ScoreResult struct {
+	Model     string             `json:"model"`
+	Threshold float64            `json:"threshold"`
+	Scores    []models.LinkScore `json:"scores"`
+}
+
+// Client talks to the intelligence service.
+type Client struct {
+	base string
+	key  *auth.ServiceKey
+	http *http.Client
+	now  func() time.Time
+}
+
+// NewClient needs the service's base URL and the shared internal secret.
+func NewClient(baseURL, secret string) (*Client, error) {
+	if baseURL == "" {
+		return nil, errors.New("intelligence URL is required")
+	}
+	key, err := auth.NewServiceKey(secret)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{
+		base: strings.TrimRight(baseURL, "/"),
+		key:  key,
+		// Long enough for a free-tier instance that is still waking up.
+		http: &http.Client{Timeout: 30 * time.Second},
+		now:  time.Now,
+	}, nil
+}
+
+// Score asks for a score and an explanation for every pair.
+func (c *Client) Score(ctx context.Context, pairs []models.LinkPair, threshold float64) (ScoreResult, error) {
+	var result ScoreResult
+	err := c.post(ctx, "/v1/links/score", map[string]any{"pairs": pairs, "threshold": threshold}, &result)
+	return result, err
+}
+
+// Ask sends one question about a graph slice.
+func (c *Client) Ask(ctx context.Context, req models.AskRequest) (models.AskResponse, error) {
+	var answer models.AskResponse
+	err := c.post(ctx, "/v1/assistant/ask", req, &answer)
+	return answer, err
+}
+
+func (c *Client) post(ctx context.Context, path string, payload, out any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encoding %s request: %w", path, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("building %s request: %w", path, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.key.Sign(req, body, c.now())
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("calling %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return ErrAssistantBusy
+	case resp.StatusCode == http.StatusServiceUnavailable:
+		return ErrAssistantDisabled
+	case resp.StatusCode >= 400 && resp.StatusCode < 500:
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("%w: %d %s", ErrRejected, resp.StatusCode, msg)
+	case resp.StatusCode != http.StatusOK:
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("%w: %d %s", errUnexpectedStatus, resp.StatusCode, msg)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+	if err != nil {
+		return fmt.Errorf("reading %s response: %w", path, err)
+	}
+	if len(raw) > maxResponseBody {
+		return fmt.Errorf("%w: response larger than %d bytes", errUnexpectedStatus, maxResponseBody)
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("decoding %s response: %w", path, err)
+	}
+	return nil
+}

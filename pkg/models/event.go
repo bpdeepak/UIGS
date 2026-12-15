@@ -15,12 +15,20 @@ const (
 	// SourceTypeReset replaces a user's whole graph with the credentials it carries.
 	// Only the signed demo-reset endpoint records these.
 	SourceTypeReset SourceType = "RESET"
+	// SourceTypeLink is a user's answer to a suggested link between two credentials.
+	// Only the graph engine records these, over a signed internal call, and they are
+	// the labels the link scorer is retrained on.
+	SourceTypeLink SourceType = "LINK"
 )
 
 // Reset is the payload of a RESET event. Each credential keeps its own event id
-// so graph ids derived from it are the same when the event is replayed.
+// so graph ids derived from it are the same when the event is replayed. Links
+// carries the answers the user has already given, because a rebuild drops the edges
+// those answers became: without them the decided pairs come back as suggestions the
+// user can never answer again.
 type Reset struct {
 	Credentials []ResetCredential `json:"credentials"`
+	Links       []LinkDecision    `json:"links,omitempty"`
 }
 
 // ResetCredential is one credential inside a Reset.

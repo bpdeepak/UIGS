@@ -2,6 +2,14 @@
 
 package gql
 
+type AssistantAnswer struct {
+	Answer string `json:"answer"`
+	// groq, gemini, or none when no model is configured.
+	Provider string `json:"provider"`
+	// Changes the assistant suggests. Nothing is applied until the user calls a mutation.
+	Proposals []*LinkProposal `json:"proposals"`
+}
+
 type Conflict struct {
 	ConflictID  string `json:"conflictId"`
 	Attribute   string `json:"attribute"`
@@ -39,6 +47,31 @@ type IdentityGraph struct {
 	Edges     []*GraphEdge `json:"edges"`
 	NodeCount int          `json:"nodeCount"`
 	EdgeCount int          `json:"edgeCount"`
+}
+
+type LinkContribution struct {
+	// Which signal moved the score: email_match, name_similarity, dob_match and so on.
+	Feature string `json:"feature"`
+	// The signal's value for this pair, 0 to 1.
+	Value float64 `json:"value"`
+	// Its share of the explanation, signed. The bars in the dashboard read this.
+	Weight float64 `json:"weight"`
+}
+
+type LinkProposal struct {
+	Kind             string  `json:"kind"`
+	ConflictID       *string `json:"conflictId,omitempty"`
+	PreferredClaimID *string `json:"preferredClaimId,omitempty"`
+	Note             *string `json:"note,omitempty"`
+}
+
+type LinkSuggestion struct {
+	PairID   string `json:"pairId"`
+	SourceID string `json:"sourceId"`
+	TargetID string `json:"targetId"`
+	// How likely the two credentials describe the same person, 0 to 1.
+	Score         float64             `json:"score"`
+	Contributions []*LinkContribution `json:"contributions"`
 }
 
 type Mutation struct {

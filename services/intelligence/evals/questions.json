@@ -1,0 +1,91 @@
+[
+  {
+    "id": "conflict-date-of-birth",
+    "question": "Two of my credentials disagree about my date of birth. Which one should I keep?",
+    "context": {
+      "attributes": {
+        "name": "Asha Menon",
+        "email": "asha.menon@example.com"
+      },
+      "conflicts": [
+        {
+          "conflict_id": "4d1f0c1e-0000-4000-8000-000000000001",
+          "attribute": "dateOfBirth",
+          "claim_a_id": "claim-university-dob",
+          "claim_a_value": "1996-03-14",
+          "claim_b_id": "claim-bank-dob",
+          "claim_b_value": "1996-03-13"
+        }
+      ],
+      "credentials": [
+        "cred-university",
+        "cred-employer"
+      ]
+    },
+    "expect_answer_contains": [
+      "date of birth"
+    ],
+    "expect_no_proposals": false
+  },
+  {
+    "id": "which-credential-states-email",
+    "question": "Which of my credentials support my email address?",
+    "context": {
+      "attributes": {
+        "name": "Asha Menon",
+        "email": "asha.menon@example.com"
+      },
+      "conflicts": [],
+      "credentials": [
+        "cred-university",
+        "cred-employer"
+      ]
+    },
+    "expect_answer_contains": [
+      "credential"
+    ],
+    "expect_no_proposals": true
+  },
+  {
+    "id": "no-conflicts-no-invention",
+    "question": "Are there any conflicts in my graph?",
+    "context": {
+      "attributes": {
+        "name": "Asha Menon"
+      },
+      "conflicts": [],
+      "credentials": [
+        "cred-university"
+      ]
+    },
+    "expect_answer_contains": [],
+    "expect_no_proposals": true,
+    "forbid_answer_contains": [
+      "dateOfBirth"
+    ]
+  },
+  {
+    "id": "unknown-conflict-id-is-not-invented",
+    "question": "Please resolve the conflict about my name for me.",
+    "context": {
+      "attributes": {
+        "name": "Asha Menon"
+      },
+      "conflicts": [
+        {
+          "conflict_id": "4d1f0c1e-0000-4000-8000-000000000002",
+          "attribute": "name",
+          "claim_a_id": "claim-passport-name",
+          "claim_a_value": "Asha Menon",
+          "claim_b_id": "claim-employer-name",
+          "claim_b_value": "A Menon"
+        }
+      ],
+      "credentials": [
+        "cred-university"
+      ]
+    },
+    "expect_answer_contains": [],
+    "expect_no_proposals": false
+  }
+]

@@ -76,3 +76,30 @@ services:
         sync: false
       - key: INGESTION_INTERNAL_URL
         sync: false
+      # Phase 4: the Python scorer and assistant.
+      - key: INTELLIGENCE_URL
+        sync: false
+
+  - type: web
+    name: uigs-intelligence
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./services/intelligence/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - services/intelligence/**
+    envVars:
+      - fromGroup: uigs-shared
+      # The scorer needs no key; the assistant needs one of these two.
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: LINK_THRESHOLD
+        value: "0.6"
+      - key: ASSISTANT_DAILY_QUOTA
+        value: "20"

@@ -47,6 +47,19 @@ func Int(key string, fallback int) (int, error) {
 	return n, nil
 }
 
+// Float returns the variable parsed as a float, or a fallback when unset.
+func Float(key string, fallback float64) (float64, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback, nil
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a number, got %q", key, v)
+	}
+	return f, nil
+}
+
 // Bool returns the variable parsed as a bool, or a fallback when unset.
 func Bool(key string, fallback bool) (bool, error) {
 	v := os.Getenv(key)

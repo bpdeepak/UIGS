@@ -36,6 +36,20 @@ type GraphCache interface {
 	Invalidate(ctx context.Context, userID string)
 }
 
+// LinkSuggester answers link questions about a user's own credentials;
+// *links.Service implements it.
+type LinkSuggester interface {
+	Suggest(ctx context.Context, userID string, limit int) ([]graph.LinkSuggestion, error)
+	Confirm(ctx context.Context, userID, sourceID, targetID string) (bool, error)
+	Reject(ctx context.Context, userID, sourceID, targetID string) (bool, error)
+}
+
+// AssistantAsker answers questions about a user's graph; *assistant.Service
+// implements it.
+type AssistantAsker interface {
+	Ask(ctx context.Context, userID, question string) (models.AskResponse, error)
+}
+
 // QueueDrainer processes events already waiting in the queue.
 type QueueDrainer interface {
 	Connected() bool
@@ -56,6 +70,10 @@ type Resolver struct {
 	ManualProcessing bool
 	// Notify, when set, tells the user's open tabs that their graph changed.
 	Notify func(userID string)
+	// Links answers link-suggestion queries; nil turns suggestions off.
+	Links LinkSuggester
+	// Assistant answers questions about the graph; nil turns the assistant off.
+	Assistant AssistantAsker
 }
 
 // maxDrainBatch caps processPendingEvents so one request can't hold the queue.
@@ -130,6 +148,37 @@ func resolveError(err error) (bool, error) {
 	}
 }
 
+// decideLink records the caller's answer to a suggested pair. False means the pair
+// is not in their graph; a second answer errors with ALREADY_DECIDED.
+func (r *Resolver) decideLink(ctx context.Context, sourceID, targetID string, confirmed bool) (bool, error) {
+	userID, err := currentUser(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	if r.Links == nil {
+		return false, codedError("link suggestions are not configured", "UNAVAILABLE")
+	}
+	if sourceID == "" || targetID == "" || sourceID == targetID {
+		return false, codedError("two different credential ids are required", "BAD_USER_INPUT")
+	}
+	decide := r.Links.Reject
+	if confirmed {
+		decide = r.Links.Confirm
+	}
+	ok, err := decide(ctx, userID, sourceID, targetID)
+	switch {
+	case errors.Is(err, graph.ErrLinkNotFound):
+		return false, nil
+	case errors.Is(err, graph.ErrLinkAlreadyDecided):
+		return false, codedError(graph.ErrLinkAlreadyDecided.Error(), "ALREADY_DECIDED")
+	case err != nil:
+		r.log().Error("recording link decision failed", "error", err)
+		return false, codedError("could not save your answer, please try again", "INTERNAL_SERVER_ERROR")
+	}
+	r.invalidate(ctx, userID)
+	return ok, nil
+}
+
 func (r *Resolver) invalidate(ctx context.Context, userID string) {
 	if r.Cache != nil {
 		r.Cache.Invalidate(ctx, userID)
@@ -145,3 +194,10 @@ func (r *Resolver) log() *slog.Logger {
 	}
 	return slog.Default()
 }
+
+// Caps for the phase 4 queries: a question is short, and one request may not ask the
+// scorer about more pairs than a free-tier instance can answer quickly.
+const (
+	maxQuestionLen     = 500
+	maxSuggestionBatch = 20
+)

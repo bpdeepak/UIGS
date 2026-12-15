@@ -16,6 +16,9 @@ type fakeApplier struct {
 	decideErr  error
 	gotUser    string
 	gotDecided models.Decision
+	gotLink    models.LinkDecision
+	links      []models.LinkDecision
+	linkErr    error
 	replaceErr error
 	replaced   []Decomposition
 }
@@ -39,6 +42,12 @@ func (f *fakeApplier) Apply(context.Context, Decomposition) (ApplyResult, error)
 func (f *fakeApplier) ApplyDecision(_ context.Context, userID string, d models.Decision) (bool, error) {
 	f.gotUser, f.gotDecided = userID, d
 	return f.changed, f.decideErr
+}
+
+func (f *fakeApplier) ApplyLinkDecision(_ context.Context, userID string, d models.LinkDecision) (bool, error) {
+	f.gotUser, f.gotLink = userID, d
+	f.links = append(f.links, d)
+	return f.changed, f.linkErr
 }
 
 func vcMessage(expiration string) models.QueueMessage {
@@ -199,6 +208,36 @@ func TestProcessor_Reset(t *testing.T) {
 		})
 	}
 
+	t.Run("replays the answers the user already gave", func(t *testing.T) {
+		store := &fakeApplier{changed: true}
+		msg := resetMessage(resetCredential("e1", ""))
+		msg.Payload["links"] = []any{
+			map[string]any{"source_id": "cred-a", "target_id": "cred-b", "confirmed": true},
+			map[string]any{"source_id": "cred-a", "target_id": "cred-c", "confirmed": false},
+		}
+		if err := NewProcessor(store, Hooks{}, quiet).Handle(context.Background(), msg); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.links) != 2 {
+			t.Fatalf("replayed %d answers, want 2", len(store.links))
+		}
+		if !store.links[0].Confirmed || store.links[1].Confirmed {
+			t.Errorf("replayed %+v, want the answers as they were given", store.links)
+		}
+	})
+
+	t.Run("a reset link that names no pair is permanent", func(t *testing.T) {
+		msg := resetMessage(resetCredential("e1", ""))
+		msg.Payload["links"] = []any{map[string]any{"source_id": "cred-a", "confirmed": true}}
+		store := &fakeApplier{}
+		if err := NewProcessor(store, Hooks{}, quiet).Handle(context.Background(), msg); !errors.Is(err, ErrInvalidEvent) {
+			t.Fatalf("Handle error = %v, want ErrInvalidEvent", err)
+		}
+		if len(store.replaced) != 0 {
+			t.Error("the graph was replaced for an invalid reset")
+		}
+	})
+
 	t.Run("store failure is retried", func(t *testing.T) {
 		storeDown := errors.New("neo4j down")
 		err := NewProcessor(&fakeApplier{replaceErr: storeDown}, Hooks{}, quiet).
@@ -210,3 +249,48 @@ func TestProcessor_Reset(t *testing.T) {
 }
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+func linkMessage(payload map[string]any) models.QueueMessage {
+	return models.QueueMessage{EventID: "l1", UserID: "u1", SourceType: models.SourceTypeLink, Payload: payload}
+}
+
+func TestProcessor_LinkDecisions(t *testing.T) {
+	tests := []struct {
+		name     string
+		payload  map[string]any
+		changed  bool
+		wantErr  bool
+		wantSent bool
+	}{
+		{"confirmed", map[string]any{"source_id": "c1", "target_id": "c2", "confirmed": true}, true, false, true},
+		{"rejected", map[string]any{"source_id": "c1", "target_id": "c2", "confirmed": false}, false, false, true},
+		{"same credential twice", map[string]any{"source_id": "c1", "target_id": "c1", "confirmed": true}, true, true, false},
+		{"missing target", map[string]any{"source_id": "c1", "confirmed": true}, true, true, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var changed bool
+			applier := &fakeApplier{changed: tc.changed}
+			p := NewProcessor(applier, Hooks{
+				GraphChanged: func(context.Context, string) { changed = true },
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+			err := p.Handle(context.Background(), linkMessage(tc.payload))
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Fatalf("error = %v, want an error: %v", err, tc.wantErr)
+			}
+			if !tc.wantSent {
+				if applier.gotUser != "" {
+					t.Errorf("decision reached the store: %+v", applier.gotLink)
+				}
+				return
+			}
+			if applier.gotUser != "u1" || applier.gotLink.SourceID != "c1" || applier.gotLink.TargetID != "c2" {
+				t.Errorf("store got %+v for %q", applier.gotLink, applier.gotUser)
+			}
+			if changed != tc.changed {
+				t.Errorf("graph change hook = %v, want %v", changed, tc.changed)
+			}
+		})
+	}
+}

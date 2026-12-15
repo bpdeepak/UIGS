@@ -19,6 +19,7 @@ const secret = "internal-service-secret-0123456789abcdef"
 var decision = models.Decision{ConflictID: "c1", ClaimAID: "a", ClaimBID: "b", PreferredClaimID: "b"}
 
 // ingestionStub verifies the signature like ingestion does and answers with status.
+// Both internal decision endpoints are served, as ingestion serves them.
 func ingestionStub(t *testing.T, status int) (*httptest.Server, *map[string]any) {
 	t.Helper()
 	key, err := auth.NewServiceKey(secret)
@@ -28,7 +29,11 @@ func ingestionStub(t *testing.T, status int) (*httptest.Server, *map[string]any)
 	got := map[string]any{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if r.URL.Path != "/internal/v1/decisions" || key.Verify(r, body, time.Now()) != nil {
+		if r.URL.Path != "/internal/v1/decisions" && r.URL.Path != "/internal/v1/link-decisions" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if key.Verify(r, body, time.Now()) != nil {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -91,5 +96,27 @@ func TestNewClient_Validation(t *testing.T) {
 	}
 	if _, err := NewClient("http://x", "short"); err == nil {
 		t.Error("want an error for a short secret")
+	}
+}
+
+func TestRecordLink(t *testing.T) {
+	srv, got := ingestionStub(t, http.StatusCreated)
+	decision := models.LinkDecision{SourceID: "c1", TargetID: "c2", Confirmed: true}
+	if err := newClient(t, srv.URL, secret).RecordLink(context.Background(), "u1", decision); err != nil {
+		t.Fatalf("RecordLink: %v", err)
+	}
+	want := map[string]any{"user_id": "u1", "source_id": "c1", "target_id": "c2", "confirmed": true}
+	for k, v := range want {
+		if (*got)[k] != v {
+			t.Errorf("body[%s] = %v, want %v", k, (*got)[k], v)
+		}
+	}
+}
+
+func TestRecordLink_AlreadyAnswered(t *testing.T) {
+	srv, _ := ingestionStub(t, http.StatusConflict)
+	err := newClient(t, srv.URL, secret).RecordLink(context.Background(), "u1", models.LinkDecision{SourceID: "c1", TargetID: "c2"})
+	if !errors.Is(err, ErrAlreadyDecided) {
+		t.Errorf("error = %v, want ErrAlreadyDecided", err)
 	}
 }

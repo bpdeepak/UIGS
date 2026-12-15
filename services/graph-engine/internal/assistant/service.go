@@ -1,0 +1,166 @@
+// Package assistant answers questions about a user's graph through the intelligence
+// service. It owns the daily question budget and the answer cache, because
+// graph-engine is the only service with a Redis connection: the Python service stays
+// stateless, which is what lets it fit a 512 MB free instance.
+package assistant
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/uigs/pkg/models"
+)
+
+// ErrDisabled means no intelligence service is configured.
+var ErrDisabled = errors.New("assistant is not configured")
+
+// ErrQuota means the user has asked as many questions as their daily budget allows.
+var ErrQuota = errors.New("daily question limit reached")
+
+// ErrQuestionTooLong means the question is longer than a prompt should carry.
+var ErrQuestionTooLong = errors.New("question is too long")
+
+// maxQuestionLen matches the GraphQL layer: a question is a sentence or two, and the
+// limit keeps one request from filling a free-tier model quota with prompt.
+const maxQuestionLen = 500
+
+// Store supplies the graph slice a question needs.
+type Store interface {
+	AssistantContext(ctx context.Context, userID string) (models.AskContext, error)
+}
+
+// Client asks the model; intelclient.Client implements it.
+type Client interface {
+	Ask(ctx context.Context, req models.AskRequest) (models.AskResponse, error)
+}
+
+// Budget charges one question against the caller's daily allowance (optional).
+type Budget interface {
+	Take(ctx context.Context, userID string, limit int) (ok bool, err error)
+}
+
+// Cache keeps answers by question and graph fingerprint (optional).
+type Cache interface {
+	Load(ctx context.Context, userID, fingerprint string) (models.AskResponse, bool)
+	Save(ctx context.Context, userID, fingerprint string, answer models.AskResponse)
+}
+
+// Config tunes the assistant.
+type Config struct {
+	// DailyQuota is how many questions one user may ask per day.
+	DailyQuota int
+}
+
+// Service answers questions for the API.
+type Service struct {
+	store  Store
+	client Client // nil when no intelligence service is configured
+	budget Budget // nil disables the quota
+	cache  Cache  // nil disables caching
+	cfg    Config
+	logger *slog.Logger
+}
+
+// New wires the service. client, budget and cache may be nil.
+func New(store Store, client Client, budget Budget, cache Cache, cfg Config, logger *slog.Logger) *Service {
+	if cfg.DailyQuota <= 0 {
+		cfg.DailyQuota = 20
+	}
+	return &Service{store: store, client: client, budget: budget, cache: cache, cfg: cfg, logger: logger}
+}
+
+// Enabled reports whether questions can be answered at all.
+func (s *Service) Enabled() bool { return s.client != nil }
+
+// Ask answers one question about the caller's graph. Any change the model proposes
+// comes back as a proposal: nothing here writes to the graph.
+func (s *Service) Ask(ctx context.Context, userID, question string) (models.AskResponse, error) {
+	if s.client == nil {
+		return models.AskResponse{}, ErrDisabled
+	}
+	if len(question) > maxQuestionLen {
+		return models.AskResponse{}, ErrQuestionTooLong
+	}
+	graphContext, err := s.store.AssistantContext(ctx, userID)
+	if err != nil {
+		return models.AskResponse{}, err
+	}
+	fingerprint, err := fingerprint(question, graphContext)
+	if err != nil {
+		return models.AskResponse{}, err
+	}
+	if s.cache != nil {
+		if cached, ok := s.cache.Load(ctx, userID, fingerprint); ok {
+			return cached, nil
+		}
+	}
+	answer, err := s.client.Ask(ctx, models.AskRequest{Question: question, Context: graphContext})
+	if err != nil {
+		return models.AskResponse{}, err
+	}
+	// The question is charged after the model answered, so a provider timeout or a
+	// rate limit does not cost the user one of their questions. A user who is already
+	// over quota still pays for this one model call; that is the cheaper mistake.
+	if s.budget != nil {
+		ok, err := s.budget.Take(ctx, userID, s.cfg.DailyQuota)
+		if err != nil {
+			// Redis trouble must not block the assistant; it only costs the guarantee.
+			s.log().Warn("assistant quota unavailable", "user_id", userID, "error", err)
+		} else if !ok {
+			return models.AskResponse{}, ErrQuota
+		}
+	}
+	// A proposal is only actionable if it names a claim the model was shown: the
+	// model cannot know a claim id it never saw, so one that comes back is made up.
+	answer.Proposals = knownClaims(answer.Proposals, graphContext.Conflicts)
+	if s.cache != nil {
+		s.cache.Save(ctx, userID, fingerprint, answer)
+	}
+	s.log().Info("assistant answered", "user_id", userID, "provider", answer.Provider,
+		"proposals", len(answer.Proposals), "conflicts", len(graphContext.Conflicts))
+	return answer, nil
+}
+
+// knownClaims drops proposals that do not name a claim from the context.
+func knownClaims(proposals []models.LinkProposal, conflicts []models.AskConflict) []models.LinkProposal {
+	if len(proposals) == 0 {
+		return proposals
+	}
+	known := make(map[string]bool, 2*len(conflicts))
+	for _, c := range conflicts {
+		known[c.ClaimAID], known[c.ClaimBID] = true, true
+	}
+	kept := proposals[:0]
+	for _, p := range proposals {
+		if known[p.PreferredClaimID] {
+			kept = append(kept, p)
+		}
+	}
+	return kept
+}
+
+// fingerprint identifies a question against the graph it was asked about, so an
+// answer is never served for a graph that has changed since.
+func fingerprint(question string, graphContext models.AskContext) (string, error) {
+	raw, err := json.Marshal(struct {
+		Question string            `json:"question"`
+		Context  models.AskContext `json:"context"`
+	}{Question: question, Context: graphContext})
+	if err != nil {
+		return "", fmt.Errorf("fingerprinting question: %w", err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:16]), nil
+}
+
+func (s *Service) log() *slog.Logger {
+	if s.logger != nil {
+		return s.logger
+	}
+	return slog.Default()
+}

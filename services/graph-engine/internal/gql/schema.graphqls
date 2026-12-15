@@ -36,6 +36,39 @@ type Conflict {
   claimBValue: String!
 }
 
+type LinkContribution {
+  "Which signal moved the score: email_match, name_similarity, dob_match and so on."
+  feature: String!
+  "The signal's value for this pair, 0 to 1."
+  value: Float!
+  "Its share of the explanation, signed. The bars in the dashboard read this."
+  weight: Float!
+}
+
+type LinkSuggestion {
+  pairId: String!
+  sourceId: String!
+  targetId: String!
+  "How likely the two credentials describe the same person, 0 to 1."
+  score: Float!
+  contributions: [LinkContribution!]!
+}
+
+type AssistantAnswer {
+  answer: String!
+  "groq, gemini, or none when no model is configured."
+  provider: String!
+  "Changes the assistant suggests. Nothing is applied until the user calls a mutation."
+  proposals: [LinkProposal!]!
+}
+
+type LinkProposal {
+  kind: String!
+  conflictId: String
+  preferredClaimId: String
+  note: String
+}
+
 type ProcessingResult {
   success: Boolean!
   messagesProcessed: Int!
@@ -55,10 +88,25 @@ type Query {
   "A node from the caller's own graph; null if it does not exist or belongs to someone else."
   node(nodeId: String!): GraphNode
   conflicts(userId: String): [Conflict!]!
+  """
+  Pairs of the caller's credentials that look like the same person, best first.
+  Empty when no scorer is configured. Pairs the user already answered are left out.
+  """
+  linkSuggestions(limit: Int = 10): [LinkSuggestion!]!
 }
 
 type Mutation {
   processPendingEvents(maxMessages: Int! = 100): ProcessingResult!
   "False if the conflict does not exist. Errors with code ALREADY_RESOLVED if someone resolved it first."
   resolveConflict(conflictId: String!, preferredClaimId: String!): Boolean!
+  "Records that two credentials describe the same person. False if the pair is not in the caller's graph."
+  confirmLink(sourceId: ID!, targetId: ID!): Boolean!
+  "Records that they do not, so the pair is not suggested again."
+  rejectLink(sourceId: ID!, targetId: ID!): Boolean!
+  """
+  Asks the identity assistant about the caller's graph. Errors with code
+  ASSISTANT_QUOTA when the daily question budget is spent, ASSISTANT_BUSY when the
+  model is rate limited, and ASSISTANT_DISABLED when no model is configured.
+  """
+  askAssistant(question: String!): AssistantAnswer!
 }

@@ -36,6 +36,12 @@ type DirectiveRoot struct {
 }
 
 type ComplexityRoot struct {
+	AssistantAnswer struct {
+		Answer    func(childComplexity int) int
+		Proposals func(childComplexity int) int
+		Provider  func(childComplexity int) int
+	}
+
 	Conflict struct {
 		Attribute   func(childComplexity int) int
 		ClaimAId    func(childComplexity int) int
@@ -74,8 +80,32 @@ type ComplexityRoot struct {
 		Nodes     func(childComplexity int) int
 	}
 
+	LinkContribution struct {
+		Feature func(childComplexity int) int
+		Value   func(childComplexity int) int
+		Weight  func(childComplexity int) int
+	}
+
+	LinkProposal struct {
+		ConflictID       func(childComplexity int) int
+		Kind             func(childComplexity int) int
+		Note             func(childComplexity int) int
+		PreferredClaimID func(childComplexity int) int
+	}
+
+	LinkSuggestion struct {
+		Contributions func(childComplexity int) int
+		PairID        func(childComplexity int) int
+		Score         func(childComplexity int) int
+		SourceID      func(childComplexity int) int
+		TargetID      func(childComplexity int) int
+	}
+
 	Mutation struct {
+		AskAssistant         func(childComplexity int, question string) int
+		ConfirmLink          func(childComplexity int, sourceID string, targetID string) int
 		ProcessPendingEvents func(childComplexity int, maxMessages int) int
+		RejectLink           func(childComplexity int, sourceID string, targetID string) int
 		ResolveConflict      func(childComplexity int, conflictID string, preferredClaimID string) int
 	}
 
@@ -86,10 +116,11 @@ type ComplexityRoot struct {
 	}
 
 	Query struct {
-		Conflicts     func(childComplexity int, userID *string) int
-		Health        func(childComplexity int) int
-		IdentityGraph func(childComplexity int, userID *string) int
-		Node          func(childComplexity int, nodeID string) int
+		Conflicts       func(childComplexity int, userID *string) int
+		Health          func(childComplexity int) int
+		IdentityGraph   func(childComplexity int, userID *string) int
+		LinkSuggestions func(childComplexity int, limit *int) int
+		Node            func(childComplexity int, nodeID string) int
 	}
 }
 
@@ -100,12 +131,16 @@ type ComplexityRoot struct {
 type MutationResolver interface {
 	ProcessPendingEvents(ctx context.Context, maxMessages int) (*ProcessingResult, error)
 	ResolveConflict(ctx context.Context, conflictID string, preferredClaimID string) (bool, error)
+	ConfirmLink(ctx context.Context, sourceID string, targetID string) (bool, error)
+	RejectLink(ctx context.Context, sourceID string, targetID string) (bool, error)
+	AskAssistant(ctx context.Context, question string) (*AssistantAnswer, error)
 }
 type QueryResolver interface {
 	Health(ctx context.Context) (*Health, error)
 	IdentityGraph(ctx context.Context, userID *string) (*IdentityGraph, error)
 	Node(ctx context.Context, nodeID string) (*GraphNode, error)
 	Conflicts(ctx context.Context, userID *string) ([]*Conflict, error)
+	LinkSuggestions(ctx context.Context, limit *int) ([]*LinkSuggestion, error)
 }
 
 // endregion ************************** generated!.gotpl **************************
@@ -125,6 +160,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 	ec := newExecutionContext(nil, e, nil)
 	_ = ec
 	switch typeName + "." + field {
+
+	case "AssistantAnswer.answer":
+		if e.ComplexityRoot.AssistantAnswer.Answer == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AssistantAnswer.Answer(childComplexity), true
+	case "AssistantAnswer.proposals":
+		if e.ComplexityRoot.AssistantAnswer.Proposals == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AssistantAnswer.Proposals(childComplexity), true
+	case "AssistantAnswer.provider":
+		if e.ComplexityRoot.AssistantAnswer.Provider == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AssistantAnswer.Provider(childComplexity), true
 
 	case "Conflict.attribute":
 		if e.ComplexityRoot.Conflict.Attribute == nil {
@@ -269,6 +323,103 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.IdentityGraph.Nodes(childComplexity), true
 
+	case "LinkContribution.feature":
+		if e.ComplexityRoot.LinkContribution.Feature == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkContribution.Feature(childComplexity), true
+	case "LinkContribution.value":
+		if e.ComplexityRoot.LinkContribution.Value == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkContribution.Value(childComplexity), true
+	case "LinkContribution.weight":
+		if e.ComplexityRoot.LinkContribution.Weight == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkContribution.Weight(childComplexity), true
+
+	case "LinkProposal.conflictId":
+		if e.ComplexityRoot.LinkProposal.ConflictID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkProposal.ConflictID(childComplexity), true
+	case "LinkProposal.kind":
+		if e.ComplexityRoot.LinkProposal.Kind == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkProposal.Kind(childComplexity), true
+	case "LinkProposal.note":
+		if e.ComplexityRoot.LinkProposal.Note == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkProposal.Note(childComplexity), true
+	case "LinkProposal.preferredClaimId":
+		if e.ComplexityRoot.LinkProposal.PreferredClaimID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkProposal.PreferredClaimID(childComplexity), true
+
+	case "LinkSuggestion.contributions":
+		if e.ComplexityRoot.LinkSuggestion.Contributions == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkSuggestion.Contributions(childComplexity), true
+	case "LinkSuggestion.pairId":
+		if e.ComplexityRoot.LinkSuggestion.PairID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkSuggestion.PairID(childComplexity), true
+	case "LinkSuggestion.score":
+		if e.ComplexityRoot.LinkSuggestion.Score == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkSuggestion.Score(childComplexity), true
+	case "LinkSuggestion.sourceId":
+		if e.ComplexityRoot.LinkSuggestion.SourceID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkSuggestion.SourceID(childComplexity), true
+	case "LinkSuggestion.targetId":
+		if e.ComplexityRoot.LinkSuggestion.TargetID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.LinkSuggestion.TargetID(childComplexity), true
+
+	case "Mutation.askAssistant":
+		if e.ComplexityRoot.Mutation.AskAssistant == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_askAssistant_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.AskAssistant(childComplexity, args["question"].(string)), true
+	case "Mutation.confirmLink":
+		if e.ComplexityRoot.Mutation.ConfirmLink == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_confirmLink_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.ConfirmLink(childComplexity, args["sourceId"].(string), args["targetId"].(string)), true
 	case "Mutation.processPendingEvents":
 		if e.ComplexityRoot.Mutation.ProcessPendingEvents == nil {
 			break
@@ -280,6 +431,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.ProcessPendingEvents(childComplexity, args["maxMessages"].(int)), true
+	case "Mutation.rejectLink":
+		if e.ComplexityRoot.Mutation.RejectLink == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_rejectLink_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.RejectLink(childComplexity, args["sourceId"].(string), args["targetId"].(string)), true
 	case "Mutation.resolveConflict":
 		if e.ComplexityRoot.Mutation.ResolveConflict == nil {
 			break
@@ -340,6 +502,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.Query.IdentityGraph(childComplexity, args["userId"].(*string)), true
 
+	case "Query.linkSuggestions":
+		if e.ComplexityRoot.Query.LinkSuggestions == nil {
+			break
+		}
+
+		args, err := ec.field_Query_linkSuggestions_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.LinkSuggestions(childComplexity, args["limit"].(*int)), true
 	case "Query.node":
 		if e.ComplexityRoot.Query.Node == nil {
 			break
@@ -455,6 +628,18 @@ var parsedSchema = gqlparser.MustLoadSchema(sources...)
 // Each function is generated once per unique object type, deduplicating the
 // switch statements that were previously inlined in every fieldContext_* function.
 
+func (ec *executionContext) childFields_AssistantAnswer(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "answer":
+		return ec.fieldContext_AssistantAnswer_answer(ctx, field)
+	case "provider":
+		return ec.fieldContext_AssistantAnswer_provider(ctx, field)
+	case "proposals":
+		return ec.fieldContext_AssistantAnswer_proposals(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type AssistantAnswer", field.Name)
+}
+
 func (ec *executionContext) childFields_Conflict(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "conflictId":
@@ -529,6 +714,48 @@ func (ec *executionContext) childFields_IdentityGraph(ctx context.Context, field
 		return ec.fieldContext_IdentityGraph_edgeCount(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type IdentityGraph", field.Name)
+}
+
+func (ec *executionContext) childFields_LinkContribution(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "feature":
+		return ec.fieldContext_LinkContribution_feature(ctx, field)
+	case "value":
+		return ec.fieldContext_LinkContribution_value(ctx, field)
+	case "weight":
+		return ec.fieldContext_LinkContribution_weight(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type LinkContribution", field.Name)
+}
+
+func (ec *executionContext) childFields_LinkProposal(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "kind":
+		return ec.fieldContext_LinkProposal_kind(ctx, field)
+	case "conflictId":
+		return ec.fieldContext_LinkProposal_conflictId(ctx, field)
+	case "preferredClaimId":
+		return ec.fieldContext_LinkProposal_preferredClaimId(ctx, field)
+	case "note":
+		return ec.fieldContext_LinkProposal_note(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type LinkProposal", field.Name)
+}
+
+func (ec *executionContext) childFields_LinkSuggestion(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "pairId":
+		return ec.fieldContext_LinkSuggestion_pairId(ctx, field)
+	case "sourceId":
+		return ec.fieldContext_LinkSuggestion_sourceId(ctx, field)
+	case "targetId":
+		return ec.fieldContext_LinkSuggestion_targetId(ctx, field)
+	case "score":
+		return ec.fieldContext_LinkSuggestion_score(ctx, field)
+	case "contributions":
+		return ec.fieldContext_LinkSuggestion_contributions(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type LinkSuggestion", field.Name)
 }
 
 func (ec *executionContext) childFields_ProcessingResult(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -659,6 +886,42 @@ func (ec *executionContext) childFields___Type(ctx context.Context, field graphq
 
 // region    ***************************** args.gotpl *****************************
 
+func (ec *executionContext) field_Mutation_askAssistant_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "question",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["question"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_confirmLink_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "sourceId",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["sourceId"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "targetId",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["targetId"] = arg1
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_processPendingEvents_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -670,6 +933,28 @@ func (ec *executionContext) field_Mutation_processPendingEvents_args(ctx context
 		return nil, err
 	}
 	args["maxMessages"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_rejectLink_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "sourceId",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["sourceId"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "targetId",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["targetId"] = arg1
 	return args, nil
 }
 
@@ -734,6 +1019,20 @@ func (ec *executionContext) field_Query_identityGraph_args(ctx context.Context, 
 		return nil, err
 	}
 	args["userId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_linkSuggestions_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "limit",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["limit"] = arg0
 	return args, nil
 }
 
@@ -824,6 +1123,84 @@ func (ec *executionContext) field___Type_inputFields_args(ctx context.Context, r
 // endregion ***************************** args.gotpl *****************************
 
 // region    **************************** field.gotpl *****************************
+
+func (ec *executionContext) _AssistantAnswer_answer(ctx context.Context, field graphql.CollectedField, obj *AssistantAnswer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AssistantAnswer_answer(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Answer, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AssistantAnswer_answer(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AssistantAnswer", field, false, false, "String")
+}
+
+func (ec *executionContext) _AssistantAnswer_provider(ctx context.Context, field graphql.CollectedField, obj *AssistantAnswer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AssistantAnswer_provider(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Provider, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AssistantAnswer_provider(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AssistantAnswer", field, false, false, "String")
+}
+
+func (ec *executionContext) _AssistantAnswer_proposals(ctx context.Context, field graphql.CollectedField, obj *AssistantAnswer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AssistantAnswer_proposals(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Proposals, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*LinkProposal) graphql.Marshaler {
+			return ec.marshalNLinkProposal2ᚕᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkProposalᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AssistantAnswer_proposals(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AssistantAnswer",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_LinkProposal(ctx, field)
+		},
+	}
+	return fc, nil
+}
 
 func (ec *executionContext) _Conflict_conflictId(ctx context.Context, field graphql.CollectedField, obj *Conflict) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
@@ -1372,6 +1749,291 @@ func (ec *executionContext) fieldContext_IdentityGraph_edgeCount(_ context.Conte
 	return graphql.NewScalarFieldContext("IdentityGraph", field, false, false, "Int")
 }
 
+func (ec *executionContext) _LinkContribution_feature(ctx context.Context, field graphql.CollectedField, obj *LinkContribution) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkContribution_feature(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Feature, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_LinkContribution_feature(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkContribution", field, false, false, "String")
+}
+
+func (ec *executionContext) _LinkContribution_value(ctx context.Context, field graphql.CollectedField, obj *LinkContribution) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkContribution_value(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Value, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v float64) graphql.Marshaler {
+			return ec.marshalNFloat2float64(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_LinkContribution_value(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkContribution", field, false, false, "Float")
+}
+
+func (ec *executionContext) _LinkContribution_weight(ctx context.Context, field graphql.CollectedField, obj *LinkContribution) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkContribution_weight(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Weight, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v float64) graphql.Marshaler {
+			return ec.marshalNFloat2float64(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_LinkContribution_weight(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkContribution", field, false, false, "Float")
+}
+
+func (ec *executionContext) _LinkProposal_kind(ctx context.Context, field graphql.CollectedField, obj *LinkProposal) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkProposal_kind(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Kind, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_LinkProposal_kind(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkProposal", field, false, false, "String")
+}
+
+func (ec *executionContext) _LinkProposal_conflictId(ctx context.Context, field graphql.CollectedField, obj *LinkProposal) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkProposal_conflictId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ConflictID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_LinkProposal_conflictId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkProposal", field, false, false, "String")
+}
+
+func (ec *executionContext) _LinkProposal_preferredClaimId(ctx context.Context, field graphql.CollectedField, obj *LinkProposal) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkProposal_preferredClaimId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.PreferredClaimID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_LinkProposal_preferredClaimId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkProposal", field, false, false, "String")
+}
+
+func (ec *executionContext) _LinkProposal_note(ctx context.Context, field graphql.CollectedField, obj *LinkProposal) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkProposal_note(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Note, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_LinkProposal_note(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkProposal", field, false, false, "String")
+}
+
+func (ec *executionContext) _LinkSuggestion_pairId(ctx context.Context, field graphql.CollectedField, obj *LinkSuggestion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkSuggestion_pairId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.PairID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_LinkSuggestion_pairId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkSuggestion", field, false, false, "String")
+}
+
+func (ec *executionContext) _LinkSuggestion_sourceId(ctx context.Context, field graphql.CollectedField, obj *LinkSuggestion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkSuggestion_sourceId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.SourceID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_LinkSuggestion_sourceId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkSuggestion", field, false, false, "String")
+}
+
+func (ec *executionContext) _LinkSuggestion_targetId(ctx context.Context, field graphql.CollectedField, obj *LinkSuggestion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkSuggestion_targetId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TargetID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_LinkSuggestion_targetId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkSuggestion", field, false, false, "String")
+}
+
+func (ec *executionContext) _LinkSuggestion_score(ctx context.Context, field graphql.CollectedField, obj *LinkSuggestion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkSuggestion_score(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Score, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v float64) graphql.Marshaler {
+			return ec.marshalNFloat2float64(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_LinkSuggestion_score(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("LinkSuggestion", field, false, false, "Float")
+}
+
+func (ec *executionContext) _LinkSuggestion_contributions(ctx context.Context, field graphql.CollectedField, obj *LinkSuggestion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_LinkSuggestion_contributions(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Contributions, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*LinkContribution) graphql.Marshaler {
+			return ec.marshalNLinkContribution2ᚕᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkContributionᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_LinkSuggestion_contributions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "LinkSuggestion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_LinkContribution(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Mutation_processPendingEvents(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -1454,6 +2116,138 @@ func (ec *executionContext) fieldContext_Mutation_resolveConflict(ctx context.Co
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_resolveConflict_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_confirmLink(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_confirmLink(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().ConfirmLink(ctx, fc.Args["sourceId"].(string), fc.Args["targetId"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_confirmLink(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_confirmLink_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_rejectLink(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_rejectLink(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().RejectLink(ctx, fc.Args["sourceId"].(string), fc.Args["targetId"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_rejectLink(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_rejectLink_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_askAssistant(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_askAssistant(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().AskAssistant(ctx, fc.Args["question"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *AssistantAnswer) graphql.Marshaler {
+			return ec.marshalNAssistantAnswer2ᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐAssistantAnswer(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_askAssistant(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AssistantAnswer(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_askAssistant_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -1687,6 +2481,50 @@ func (ec *executionContext) fieldContext_Query_conflicts(ctx context.Context, fi
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_conflicts_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_linkSuggestions(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_linkSuggestions(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().LinkSuggestions(ctx, fc.Args["limit"].(*int))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*LinkSuggestion) graphql.Marshaler {
+			return ec.marshalNLinkSuggestion2ᚕᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkSuggestionᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_linkSuggestions(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_LinkSuggestion(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_linkSuggestions_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -2850,6 +3688,49 @@ func (ec *executionContext) fieldContext___Type_isOneOf(_ context.Context, field
 
 // region    **************************** object.gotpl ****************************
 
+var assistantAnswerImplementors = []string{"AssistantAnswer"}
+
+func (ec *executionContext) _AssistantAnswer(ctx context.Context, sel ast.SelectionSet, obj *AssistantAnswer) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, assistantAnswerImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("AssistantAnswer")
+		case "answer":
+			out.Values[i] = ec._AssistantAnswer_answer(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "provider":
+			out.Values[i] = ec._AssistantAnswer_provider(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "proposals":
+			out.Values[i] = ec._AssistantAnswer_proposals(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
 var conflictImplementors = []string{"Conflict"}
 
 func (ec *executionContext) _Conflict(ctx context.Context, sel ast.SelectionSet, obj *Conflict) graphql.Marshaler {
@@ -3105,6 +3986,150 @@ func (ec *executionContext) _IdentityGraph(ctx context.Context, sel ast.Selectio
 	return out
 }
 
+var linkContributionImplementors = []string{"LinkContribution"}
+
+func (ec *executionContext) _LinkContribution(ctx context.Context, sel ast.SelectionSet, obj *LinkContribution) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, linkContributionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("LinkContribution")
+		case "feature":
+			out.Values[i] = ec._LinkContribution_feature(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "value":
+			out.Values[i] = ec._LinkContribution_value(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "weight":
+			out.Values[i] = ec._LinkContribution_weight(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var linkProposalImplementors = []string{"LinkProposal"}
+
+func (ec *executionContext) _LinkProposal(ctx context.Context, sel ast.SelectionSet, obj *LinkProposal) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, linkProposalImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("LinkProposal")
+		case "kind":
+			out.Values[i] = ec._LinkProposal_kind(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "conflictId":
+			out.Values[i] = ec._LinkProposal_conflictId(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "preferredClaimId":
+			out.Values[i] = ec._LinkProposal_preferredClaimId(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "note":
+			out.Values[i] = ec._LinkProposal_note(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var linkSuggestionImplementors = []string{"LinkSuggestion"}
+
+func (ec *executionContext) _LinkSuggestion(ctx context.Context, sel ast.SelectionSet, obj *LinkSuggestion) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, linkSuggestionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("LinkSuggestion")
+		case "pairId":
+			out.Values[i] = ec._LinkSuggestion_pairId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "sourceId":
+			out.Values[i] = ec._LinkSuggestion_sourceId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "targetId":
+			out.Values[i] = ec._LinkSuggestion_targetId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "score":
+			out.Values[i] = ec._LinkSuggestion_score(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "contributions":
+			out.Values[i] = ec._LinkSuggestion_contributions(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
 var mutationImplementors = []string{"Mutation"}
 
 func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet) graphql.Marshaler {
@@ -3134,6 +4159,27 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "resolveConflict":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_resolveConflict(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "confirmLink":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_confirmLink(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rejectLink":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_rejectLink(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "askAssistant":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_askAssistant(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -3240,6 +4286,12 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				true, true,
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Query_conflicts(ctx, field)
+				})
+		case "linkSuggestions":
+			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
+				true, true,
+				func(ctx context.Context) graphql.Marshaler {
+					return ec._Query_linkSuggestions(ctx, field)
 				})
 		case "__type":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
@@ -3634,6 +4686,14 @@ func (ec *executionContext) ___Type(ctx context.Context, sel ast.SelectionSet, o
 
 // region    ***************************** type.gotpl *****************************
 
+func (ec *executionContext) marshalNAssistantAnswer2ᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐAssistantAnswer(ctx context.Context, sel ast.SelectionSet, v *AssistantAnswer) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "AssistantAnswer!")
+		return graphql.Null
+	}
+	return ec._AssistantAnswer(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalNBoolean2bool(ctx context.Context, v any) (bool, error) {
 	res, err := graphql.UnmarshalBoolean(v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -3742,6 +4802,20 @@ func (ec *executionContext) marshalNHealth2ᚖgithubᚗcomᚋuigsᚋgraphᚑengi
 	return ec._Health(ctx, sel, v)
 }
 
+func (ec *executionContext) unmarshalNID2string(ctx context.Context, v any) (string, error) {
+	res, err := graphql.UnmarshalID(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNID2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalID(v)
+	if res == graphql.Null {
+		graphql.AddInvalidNullFromMarshaler(ctx, "ID!")
+	}
+	return res
+}
+
 func (ec *executionContext) marshalNIdentityGraph2ᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐIdentityGraph(ctx context.Context, sel ast.SelectionSet, v *IdentityGraph) graphql.Marshaler {
 	if v == nil {
 		graphql.AddInvalidNullError(ctx, "IdentityGraph!")
@@ -3780,6 +4854,78 @@ func (ec *executionContext) marshalNJSON2map(ctx context.Context, sel ast.Select
 		graphql.AddInvalidNullFromMarshaler(ctx, "JSON!")
 	}
 	return res
+}
+
+func (ec *executionContext) marshalNLinkContribution2ᚕᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkContributionᚄ(ctx context.Context, sel ast.SelectionSet, v []*LinkContribution) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNLinkContribution2ᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkContribution(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNLinkContribution2ᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkContribution(ctx context.Context, sel ast.SelectionSet, v *LinkContribution) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "LinkContribution!")
+		return graphql.Null
+	}
+	return ec._LinkContribution(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNLinkProposal2ᚕᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkProposalᚄ(ctx context.Context, sel ast.SelectionSet, v []*LinkProposal) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNLinkProposal2ᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkProposal(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNLinkProposal2ᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkProposal(ctx context.Context, sel ast.SelectionSet, v *LinkProposal) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "LinkProposal!")
+		return graphql.Null
+	}
+	return ec._LinkProposal(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNLinkSuggestion2ᚕᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkSuggestionᚄ(ctx context.Context, sel ast.SelectionSet, v []*LinkSuggestion) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNLinkSuggestion2ᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkSuggestion(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNLinkSuggestion2ᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐLinkSuggestion(ctx context.Context, sel ast.SelectionSet, v *LinkSuggestion) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "LinkSuggestion!")
+		return graphql.Null
+	}
+	return ec._LinkSuggestion(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNProcessingResult2ᚖgithubᚗcomᚋuigsᚋgraphᚑengineᚋinternalᚋgqlᚐProcessingResult(ctx context.Context, sel ast.SelectionSet, v *ProcessingResult) graphql.Marshaler {
@@ -4010,6 +5156,24 @@ func (ec *executionContext) marshalOGraphNode2ᚖgithubᚗcomᚋuigsᚋgraphᚑe
 		return graphql.Null
 	}
 	return ec._GraphNode(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalOInt2ᚖint(ctx context.Context, v any) (*int, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := graphql.UnmarshalInt(v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOInt2ᚖint(ctx context.Context, sel ast.SelectionSet, v *int) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	_ = sel
+	_ = ctx
+	res := graphql.MarshalInt(*v)
+	return res
 }
 
 func (ec *executionContext) unmarshalOString2ᚖstring(ctx context.Context, v any) (*string, error) {

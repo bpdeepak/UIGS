@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest==9.2.0
+# Only scripts/export_openapi.py writes YAML, so it is a development dependency.
+pyyaml==6.0.2

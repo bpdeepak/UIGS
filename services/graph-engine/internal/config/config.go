@@ -24,7 +24,16 @@ type Config struct {
 
 	JWTSecret string // must match ingestion's, which issues the tokens
 	// IngestionURL is where decisions are recorded; empty (local only) keeps them in Neo4j alone.
-	IngestionURL      string
+	IngestionURL string
+	// IntelligenceURL is the Python scorer; empty turns link suggestions and the
+	// assistant off, and the rest of the graph engine works as before.
+	IntelligenceURL string
+	// LinkThreshold is the score a pair needs to be suggested, and LinkMaxPairs caps
+	// how many pairs one request sends to the scorer.
+	LinkThreshold float64
+	LinkMaxPairs  int
+	// AssistantQuota is how many assistant questions one user may ask per day.
+	AssistantQuota    int
 	InternalSecret    string // signs calls to ingestion; must match ingestion's
 	AllowAnonymous    bool
 	AllowedOrigins    []string
@@ -45,7 +54,10 @@ func Load() (Config, error) {
 	anonymous, err3 := envx.Bool("ALLOW_ANONYMOUS_DEV", false)
 	playground, err4 := envx.Bool("GRAPHQL_PLAYGROUND", !prod)
 	manual, err5 := envx.Bool("MANUAL_PROCESSING", !prod)
-	if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
+	threshold, err6 := envx.Float("LINK_THRESHOLD", 0.6)
+	maxPairs, err7 := envx.Int("LINK_MAX_PAIRS", 200)
+	quota, err8 := envx.Int("ASSISTANT_DAILY_QUOTA", 20)
+	if err := errors.Join(err1, err2, err3, err4, err5, err6, err7, err8); err != nil {
 		return Config{}, err
 	}
 
@@ -59,6 +71,10 @@ func Load() (Config, error) {
 		RedisURL:          envx.String("REDIS_URL", ""),
 		JWTSecret:         envx.String("JWT_SECRET", "dev_only_jwt_secret_change_me_0123456789"),
 		IngestionURL:      envx.String("INGESTION_INTERNAL_URL", ""),
+		IntelligenceURL:   envx.String("INTELLIGENCE_URL", ""),
+		LinkThreshold:     threshold,
+		LinkMaxPairs:      maxPairs,
+		AssistantQuota:    quota,
 		InternalSecret:    envx.String("INTERNAL_HMAC_SECRET", "dev_only_internal_secret_change_me_0123456789"),
 		AllowAnonymous:    anonymous,
 		AllowedOrigins:    splitList(envx.String("CORS_ALLOWED_ORIGINS", envx.String("FRONTEND_URL", "http://localhost:3000"))),
@@ -77,6 +93,9 @@ func (c Config) validate() error {
 	if c.RedisURL != "" {
 		urls["REDIS_URL"] = c.RedisURL
 	}
+	if c.IntelligenceURL != "" {
+		urls["INTELLIGENCE_URL"] = c.IntelligenceURL
+	}
 	var errs []error
 	if err := envx.ValidateProduction(c.AppEnv, map[string]string{"JWT_SECRET": c.JWTSecret, "INTERNAL_HMAC_SECRET": c.InternalSecret}, urls); err != nil {
 		errs = append(errs, err)
@@ -87,6 +106,12 @@ func (c Config) validate() error {
 	}
 	if c.AllowAnonymous {
 		errs = append(errs, errors.New("ALLOW_ANONYMOUS_DEV must be false in production"))
+	}
+	if c.LinkThreshold <= 0 || c.LinkThreshold >= 1 {
+		errs = append(errs, errors.New("LINK_THRESHOLD must be between 0 and 1"))
+	}
+	if c.LinkMaxPairs < 1 || c.LinkMaxPairs > 1000 {
+		errs = append(errs, errors.New("LINK_MAX_PAIRS must be between 1 and 1000"))
 	}
 	for _, o := range c.AllowedOrigins {
 		if o == "*" {
