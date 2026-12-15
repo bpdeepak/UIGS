@@ -4,7 +4,7 @@ A user-centric identity management platform that represents digital identity as 
 
 ## 🏗️ Project Status
 
-**Current Phase:** 2c - Deploy on free tiers (see `docs/implementation_plan_v2.md`)
+**Current Phase:** 4 - Intelligence, on a branch awaiting review (see `docs/phase4_report.md`)
 
 | Phase | Name | Status |
 |-------|------|--------|
@@ -13,7 +13,7 @@ A user-centric identity management platform that represents digital identity as 
 | 2b | Go port + hardening (auth, outbox, Redis) | ✅ Complete |
 | 2c | Deploy (Vercel, Render, managed free tiers) | ✅ [Live](https://uigs.vercel.app) ([guide](docs/deploy.md)) |
 | 3 | Experience (sign-in, live updates, masking, activity, tests) | ✅ Complete |
-| 4 | Intelligence (AI/Privacy Features) | 🔜 Planned |
+| 4 | Intelligence (link scoring, assistant, evals) | ✅ Built, on a branch |
 
 ## 🚀 Quick Start
 
@@ -124,6 +124,10 @@ Production refuses to start with it on.
 | `/process` | POST | ✔ | Drain pending queue messages (dev helper) |
 | `/playground` | GET | – | GraphQL playground (off in production) |
 
+The intelligence service (Phase 4) listens on 8083: `/health` is open, and
+`/v1/links/score` and `/v1/assistant/ask` are HMAC-signed calls only graph-engine
+makes. See `services/intelligence/README.md`.
+
 ### GraphQL Queries
 
 ```graphql
@@ -135,6 +139,16 @@ Production refuses to start with it on.
 
 # Resolve one; a second attempt fails with code ALREADY_RESOLVED
 mutation { resolveConflict(conflictId: "...", preferredClaimId: "...") }
+
+# Suggested links between your own credentials, best first, with an explanation
+{ linkSuggestions(limit: 5) { pairId score contributions { feature value weight } } }
+
+# Answer a suggestion; a second answer fails with code ALREADY_DECIDED
+mutation { confirmLink(sourceId: "...", targetId: "...") }
+mutation { rejectLink(sourceId: "...", targetId: "...") }
+
+# Ask about your graph; proposals come back but nothing is applied
+mutation { askAssistant(question: "Which date of birth should I keep?") { answer provider proposals { kind conflictId preferredClaimId note } } }
 ```
 
 ### Rebuilding the graph
@@ -233,6 +247,9 @@ make login-demo # Print a demo access token for curl
 make rebuild-graph  # Rebuild Neo4j from the audit log
 make prod-local-up  # Run the Go services locally against the cloud services in .env.production
 make smoke          # Smoke-test a deployment (prod-local by default)
+make test-python    # Intelligence service tests
+make train-links    # Retrain the link scorer offline
+make links          # Ask for link suggestions over GraphQL
 ```
 
 Deploying to the free tiers (Render, Vercel, Neon, AuraDB, CloudAMQP, Upstash): see
@@ -273,6 +290,7 @@ tests, the frontend build and the end-to-end suite on every PR and on `main`.
 | RabbitMQ Mgmt | 15672 | http://localhost:15672 |
 | PostgreSQL | 5432 | - |
 | Redis | 6379 | - |
+| Intelligence API | 8083 | - |
 
 ## 📚 Documentation
 

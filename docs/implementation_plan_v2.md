@@ -279,7 +279,7 @@ holds no database credentials; the graph context it needs is sent with each requ
 | **2b** | **Go port + hardening** | ✅ Done | `go.work`, `pkg/`, graph-engine in Go, JWT/OIDC, outbox, migrations, Redis |
 | **2c** | **Deploy the walking skeleton** | ✅ Done, live at https://uigs.vercel.app | Vercel + Render + managed data, CI/CD, demo account (§8) |
 | 3 | Experience | ✅ Done | Login, SSE live updates, conflict CAS UI, masking, activity page, frontend tests |
-| 4 | Intelligence | Planned | XGBoost + SHAP link scorer, LangGraph assistant on Groq, evals |
+| 4 | Intelligence | ✅ Done, one branch awaiting review | XGBoost + TreeSHAP link scorer, assistant on Groq with Gemini fallback, evals (see `docs/phase4_report.md`) |
 | 5 | Product readiness | Planned | Privacy/legal pages, data export/delete, monitoring, quotas, load test (§9) |
 
 Deploying in 2c, before the remaining features, is deliberate. Free-tier problems
