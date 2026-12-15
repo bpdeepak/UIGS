@@ -22,6 +22,12 @@ var ErrDisabled = errors.New("assistant is not configured")
 // ErrQuota means the user has asked as many questions as their daily budget allows.
 var ErrQuota = errors.New("daily question limit reached")
 
+// ErrDemoResting means the shared demo account has answered as many questions as it
+// can today. That counter is shared by every visitor, so it is not this visitor's
+// budget: saying so is the difference between "you used your questions" and "the
+// demo is resting".
+var ErrDemoResting = errors.New("the demo has answered as many questions as it can today")
+
 // ErrQuestionTooLong means the question is longer than a prompt should carry.
 var ErrQuestionTooLong = errors.New("question is too long")
 
@@ -61,6 +67,12 @@ type Cache interface {
 type Config struct {
 	// DailyQuota is how many questions one user may ask per day.
 	DailyQuota int
+	// DemoUserID is the shared demo account. Its questions come from one counter that
+	// every visitor adds to, so it gets its own allowance and its own message.
+	DemoUserID string
+	// DemoDailyQuota is that allowance: wide enough that a busy evening does not close
+	// the demo, small enough to stay inside a free model tier's daily requests.
+	DemoDailyQuota int
 }
 
 // Service answers questions for the API.
@@ -78,6 +90,9 @@ type Service struct {
 func New(store Store, client Client, budget Budget, cache Cache, cfg Config, logger *slog.Logger) *Service {
 	if cfg.DailyQuota <= 0 {
 		cfg.DailyQuota = 20
+	}
+	if cfg.DemoDailyQuota <= 0 {
+		cfg.DemoDailyQuota = 60
 	}
 	return &Service{store: store, client: client, budget: budget, cache: cache, cfg: cfg, logger: logger}
 }
@@ -125,12 +140,16 @@ func (s *Service) Ask(ctx context.Context, userID, question string) (models.AskR
 	// rate limit does not cost the user one of their questions. A user who is already
 	// over quota still pays for this one model call; that is the cheaper mistake.
 	if s.budget != nil {
-		ok, err := s.budget.Take(ctx, userID, s.cfg.DailyQuota)
+		limit, exhausted := s.cfg.DailyQuota, ErrQuota
+		if s.cfg.DemoUserID != "" && userID == s.cfg.DemoUserID {
+			limit, exhausted = s.cfg.DemoDailyQuota, ErrDemoResting
+		}
+		ok, err := s.budget.Take(ctx, userID, limit)
 		if err != nil {
 			// Redis trouble must not block the assistant; it only costs the guarantee.
 			s.log().Warn("assistant quota unavailable", "user_id", userID, "error", err)
 		} else if !ok {
-			return models.AskResponse{}, ErrQuota
+			return models.AskResponse{}, exhausted
 		}
 	}
 	// A proposal is only actionable if it names a claim the model was shown: the

@@ -29,6 +29,8 @@ export function assistantError(error: unknown): { message: string; temporary: bo
   switch (code) {
     case 'ASSISTANT_DISABLED':
       return { message: 'The assistant is not configured on this deployment. Everything else on this page works.', temporary: false };
+    case 'ASSISTANT_DEMO_RESTING':
+      return { message: 'The demo has answered as many questions as it can today, so the assistant is resting until midnight UTC. Nothing else on this page is affected.', temporary: false };
     case 'ASSISTANT_QUOTA':
       return { message: 'Today’s question budget is spent. It resets tomorrow.', temporary: false };
     case 'ASSISTANT_UNPARSEABLE':

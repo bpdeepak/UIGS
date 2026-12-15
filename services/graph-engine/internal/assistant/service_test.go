@@ -256,3 +256,52 @@ func (c *recordingCache) Load(context.Context, string, string) (models.AskRespon
 func (c *recordingCache) Save(_ context.Context, _ string, key string, _ models.AskResponse) {
 	c.savedKey = key
 }
+
+type limitBudget struct {
+	limit int
+	ok    bool
+}
+
+func (b *limitBudget) Take(_ context.Context, _ string, limit int) (bool, error) {
+	b.limit = limit
+	return b.ok, nil
+}
+
+func TestAsk_TheDemoHasItsOwnBudget(t *testing.T) {
+	demo := Config{DailyQuota: 20, DemoUserID: "demo-1", DemoDailyQuota: 60}
+
+	t.Run("the demo gets the wider allowance", func(t *testing.T) {
+		budget := &limitBudget{ok: true}
+		service := New(&fakeStore{context: graphContext()}, &fakeClient{}, budget, nil, demo, quiet())
+		if _, err := service.Ask(context.Background(), "demo-1", "why?"); err != nil {
+			t.Fatalf("Ask: %v", err)
+		}
+		if budget.limit != 60 {
+			t.Errorf("limit = %d, want the demo allowance 60", budget.limit)
+		}
+	})
+
+	t.Run("a spent demo is resting, not over budget", func(t *testing.T) {
+		budget := &limitBudget{ok: false}
+		service := New(&fakeStore{context: graphContext()}, &fakeClient{}, budget, nil, demo, quiet())
+		_, err := service.Ask(context.Background(), "demo-1", "why?")
+		if !errors.Is(err, ErrDemoResting) {
+			t.Fatalf("error = %v, want ErrDemoResting", err)
+		}
+		if errors.Is(err, ErrQuota) {
+			t.Error("a shared demo must not report the visitor's own budget as spent")
+		}
+	})
+
+	t.Run("a normal user keeps the per-user limit", func(t *testing.T) {
+		budget := &limitBudget{ok: false}
+		service := New(&fakeStore{context: graphContext()}, &fakeClient{}, budget, nil, demo, quiet())
+		_, err := service.Ask(context.Background(), "someone-else", "why?")
+		if !errors.Is(err, ErrQuota) {
+			t.Fatalf("error = %v, want ErrQuota", err)
+		}
+		if budget.limit != 20 {
+			t.Errorf("limit = %d, want 20", budget.limit)
+		}
+	})
+}

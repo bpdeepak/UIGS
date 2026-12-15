@@ -116,8 +116,11 @@ func run(logger *slog.Logger) error {
 	linkSvc = links.New(store, scorer, labels, nil, links.Config{
 		Threshold: cfg.LinkThreshold, MaxPairs: cfg.LinkMaxPairs,
 	}, logger)
-	askSvc = assistant.New(store, asker, nil, nil, assistant.Config{DailyQuota: cfg.AssistantQuota}, logger).
-		WithIdentity(identity)
+	askSvc = assistant.New(store, asker, nil, nil, assistant.Config{
+		DailyQuota:     cfg.AssistantQuota,
+		DemoUserID:     config.DemoUserID,
+		DemoDailyQuota: cfg.AssistantDemoQuota,
+	}, logger).WithIdentity(identity)
 	resolver.Links = linkSvc
 	resolver.Assistant = askSvc
 
@@ -131,7 +134,11 @@ func run(logger *slog.Logger) error {
 			Threshold: cfg.LinkThreshold, MaxPairs: cfg.LinkMaxPairs,
 		}, logger)
 		askSvc = assistant.New(store, asker, assistant.NewRedisBudget(rdb), assistant.NewRedisCache(rdb, logger),
-			assistant.Config{DailyQuota: cfg.AssistantQuota}, logger).WithIdentity(identity)
+			assistant.Config{
+				DailyQuota:     cfg.AssistantQuota,
+				DemoUserID:     config.DemoUserID,
+				DemoDailyQuota: cfg.AssistantDemoQuota,
+			}, logger).WithIdentity(identity)
 		resolver.Links = linkSvc
 		resolver.Assistant = askSvc
 		changed := func(ctx context.Context, userID string) {

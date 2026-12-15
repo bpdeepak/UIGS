@@ -33,11 +33,14 @@ type Config struct {
 	LinkThreshold float64
 	LinkMaxPairs  int
 	// AssistantQuota is how many assistant questions one user may ask per day.
-	AssistantQuota    int
-	InternalSecret    string // signs calls to ingestion; must match ingestion's
-	AllowAnonymous    bool
-	AllowedOrigins    []string
-	PlaygroundEnabled bool
+	AssistantQuota int
+	// AssistantDemoQuota is the demo account's own daily allowance. Every visitor
+	// shares the demo, so a per-visitor limit there is really a limit on everyone.
+	AssistantDemoQuota int
+	InternalSecret     string // signs calls to ingestion; must match ingestion's
+	AllowAnonymous     bool
+	AllowedOrigins     []string
+	PlaygroundEnabled  bool
 	// ManualProcessing exposes processPendingEvents and /process (dev helpers).
 	ManualProcessing bool
 
@@ -57,30 +60,32 @@ func Load() (Config, error) {
 	threshold, err6 := envx.Float("LINK_THRESHOLD", 0.6)
 	maxPairs, err7 := envx.Int("LINK_MAX_PAIRS", 200)
 	quota, err8 := envx.Int("ASSISTANT_DAILY_QUOTA", 20)
-	if err := errors.Join(err1, err2, err3, err4, err5, err6, err7, err8); err != nil {
+	demoQuota, err9 := envx.Int("ASSISTANT_DEMO_DAILY_QUOTA", 60)
+	if err := errors.Join(err1, err2, err3, err4, err5, err6, err7, err8, err9); err != nil {
 		return Config{}, err
 	}
 
 	cfg := Config{
-		AppEnv:            appEnv,
-		Port:              port,
-		Neo4jURI:          envx.String("NEO4J_URI", "bolt://localhost:7687"),
-		Neo4jUser:         envx.String("NEO4J_USER", "neo4j"),
-		Neo4jPassword:     envx.String("NEO4J_PASSWORD", "neo4j_password_2024"),
-		RabbitMQURL:       envx.String("RABBITMQ_URL", "amqp://uigs_rabbit:rabbit_password_2024@localhost:5672/"),
-		RedisURL:          envx.String("REDIS_URL", ""),
-		JWTSecret:         envx.String("JWT_SECRET", "dev_only_jwt_secret_change_me_0123456789"),
-		IngestionURL:      envx.String("INGESTION_INTERNAL_URL", ""),
-		IntelligenceURL:   envx.String("INTELLIGENCE_URL", ""),
-		LinkThreshold:     threshold,
-		LinkMaxPairs:      maxPairs,
-		AssistantQuota:    quota,
-		InternalSecret:    envx.String("INTERNAL_HMAC_SECRET", "dev_only_internal_secret_change_me_0123456789"),
-		AllowAnonymous:    anonymous,
-		AllowedOrigins:    splitList(envx.String("CORS_ALLOWED_ORIGINS", envx.String("FRONTEND_URL", "http://localhost:3000"))),
-		PlaygroundEnabled: playground,
-		ManualProcessing:  manual,
-		MaxRetries:        retries,
+		AppEnv:             appEnv,
+		Port:               port,
+		Neo4jURI:           envx.String("NEO4J_URI", "bolt://localhost:7687"),
+		Neo4jUser:          envx.String("NEO4J_USER", "neo4j"),
+		Neo4jPassword:      envx.String("NEO4J_PASSWORD", "neo4j_password_2024"),
+		RabbitMQURL:        envx.String("RABBITMQ_URL", "amqp://uigs_rabbit:rabbit_password_2024@localhost:5672/"),
+		RedisURL:           envx.String("REDIS_URL", ""),
+		JWTSecret:          envx.String("JWT_SECRET", "dev_only_jwt_secret_change_me_0123456789"),
+		IngestionURL:       envx.String("INGESTION_INTERNAL_URL", ""),
+		IntelligenceURL:    envx.String("INTELLIGENCE_URL", ""),
+		LinkThreshold:      threshold,
+		LinkMaxPairs:       maxPairs,
+		AssistantQuota:     quota,
+		AssistantDemoQuota: demoQuota,
+		InternalSecret:     envx.String("INTERNAL_HMAC_SECRET", "dev_only_internal_secret_change_me_0123456789"),
+		AllowAnonymous:     anonymous,
+		AllowedOrigins:     splitList(envx.String("CORS_ALLOWED_ORIGINS", envx.String("FRONTEND_URL", "http://localhost:3000"))),
+		PlaygroundEnabled:  playground,
+		ManualProcessing:   manual,
+		MaxRetries:         retries,
 	}
 	return cfg, cfg.validate()
 }

@@ -64,6 +64,8 @@ func (r *mutationResolver) AskAssistant(ctx context.Context, question string) (*
 	}
 	answer, err := r.Assistant.Ask(ctx, userID, asked)
 	switch {
+	case errors.Is(err, assistant.ErrDemoResting):
+		return nil, codedError(assistant.ErrDemoResting.Error(), "ASSISTANT_DEMO_RESTING")
 	case errors.Is(err, assistant.ErrQuota):
 		return nil, codedError(assistant.ErrQuota.Error(), "ASSISTANT_QUOTA")
 	case errors.Is(err, assistant.ErrDisabled):
