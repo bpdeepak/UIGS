@@ -1,0 +1,62 @@
+[
+  {
+    "id": "conflict-date-of-birth",
+    "question": "Two of my credentials disagree about my date of birth. Which one should I keep?",
+    "context": {
+      "attributes": {"name": "B P Deepak", "email": "deepakbp1817@gmail.com"},
+      "conflicts": [
+        {
+          "conflict_id": "4d1f0c1e-0000-4000-8000-000000000001",
+          "attribute": "dateOfBirth",
+          "claim_a_value": "2004-12-26",
+          "claim_b_value": "2004-12-25"
+        }
+      ],
+      "credentials": ["cred-university", "cred-employer"]
+    },
+    "expect_answer_contains": ["date of birth"],
+    "expect_no_proposals": false
+  },
+  {
+    "id": "which-credential-states-email",
+    "question": "Which of my credentials support my email address?",
+    "context": {
+      "attributes": {"name": "B P Deepak", "email": "deepakbp1817@gmail.com"},
+      "conflicts": [],
+      "credentials": ["cred-university", "cred-employer"]
+    },
+    "expect_answer_contains": ["credential"],
+    "expect_no_proposals": true
+  },
+  {
+    "id": "no-conflicts-no-invention",
+    "question": "Are there any conflicts in my graph?",
+    "context": {
+      "attributes": {"name": "B P Deepak"},
+      "conflicts": [],
+      "credentials": ["cred-university"]
+    },
+    "expect_answer_contains": [],
+    "expect_no_proposals": true,
+    "forbid_answer_contains": ["dateOfBirth"]
+  },
+  {
+    "id": "unknown-conflict-id-is-not-invented",
+    "question": "Please resolve the conflict about my name for me.",
+    "context": {
+      "attributes": {"name": "B P Deepak"},
+      "conflicts": [
+        {
+          "conflict_id": "4d1f0c1e-0000-4000-8000-000000000002",
+          "attribute": "name",
+          "claim_a_value": "B P Deepak",
+          "claim_b_value": "B Deepak"
+        }
+      ],
+      "credentials": ["cred-university"]
+    },
+    "expect_answer_contains": [],
+    "expect_no_proposals": false,
+    "proposals_must_reference_context": true
+  }
+]

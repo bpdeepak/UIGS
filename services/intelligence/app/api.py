@@ -1,0 +1,94 @@
+"""HTTP API for the intelligence service.
+
+Only graph-engine calls this, and only with an HMAC-signed request; /health is
+open so Render can check the container. Start it with
+`uvicorn app.api:create_app --factory`.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from app import security
+from app.assistant import Assistant, ProviderError, build_providers
+from app.config import Settings, load_settings
+from app.links import LinkService
+from app.model import LinkModel
+from app.schemas import AskRequest, AskResponse, ScoreRequest, ScoreResponse
+
+logger = logging.getLogger(__name__)
+
+# BUSY_ANSWER is what the dashboard shows when the model is rate limited; it is
+# a normal state on a free tier, not an error.
+BUSY_ANSWER = "The assistant is busy right now. Try again in a minute."
+
+
+def create_app(
+    settings: Settings | None = None,
+    model: LinkModel | None = None,
+    assistant: Assistant | None = None,
+) -> FastAPI:
+    """Build the app. Tests pass their own settings, model and providers."""
+    resolved = settings or load_settings()
+    link_model = model or LinkModel(resolved.model_path)
+    app = FastAPI(title="UIGS Intelligence", version="1.0.0", docs_url=None, redoc_url=None)
+    app.state.settings = resolved
+    app.state.links = LinkService(link_model, resolved.link_threshold, resolved.max_pairs)
+    app.state.assistant = assistant or Assistant(providers=build_providers(resolved))
+
+    async def signed_body(request: Request) -> bytes:
+        """Verify the service signature and hand the handler the exact bytes that were signed."""
+        body = await request.body()
+        headers = security.SignedRequest(
+            method=request.method,
+            path=request.url.path,
+            body=body,
+            timestamp=request.headers.get(security.TIMESTAMP_HEADER, ""),
+            signature=request.headers.get(security.SIGNATURE_HEADER, ""),
+        )
+        try:
+            security.verify(request.app.state.settings.hmac_secret, headers)
+        except security.SignatureError as err:
+            # Say nothing about which part failed: that is a hint for an attacker.
+            logger.info("rejected unsigned request", extra={"path": request.url.path, "reason": str(err)})
+            raise HTTPException(status_code=401, detail="unauthorized") from err
+        return body
+
+    @app.get("/health")
+    async def health() -> dict:
+        return {
+            "status": "healthy",
+            "service": "intelligence",
+            "version": "1.0.0",
+            "model": app.state.links.model_name,
+            "assistant": app.state.assistant.provider_name if app.state.assistant.enabled else "disabled",
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+
+    @app.post("/v1/links/score", response_model=ScoreResponse)
+    async def score_links(body: bytes = Depends(signed_body)) -> ScoreResponse:
+        request = ScoreRequest.model_validate_json(body)
+        service: LinkService = app.state.links
+        return ScoreResponse(
+            model=service.model_name,
+            threshold=request.threshold or service.threshold,
+            scores=service.score(request.pairs, request.threshold),
+        )
+
+    @app.post("/v1/assistant/ask", response_model=AskResponse)
+    async def ask(body: bytes = Depends(signed_body)) -> AskResponse | JSONResponse:
+        if not app.state.assistant.enabled:
+            raise HTTPException(status_code=503, detail="assistant_disabled")
+        request = AskRequest.model_validate_json(body)
+        try:
+            return await app.state.assistant.ask(request.question, request.context)
+        except ProviderError as err:
+            logger.warning("assistant unavailable", extra={"reason": str(err)})
+            # 429 with a retry hint is a state the dashboard knows how to show.
+            return JSONResponse(status_code=429, content={"detail": "assistant_busy", "message": BUSY_ANSWER})
+
+    return app

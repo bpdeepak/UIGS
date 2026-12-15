@@ -1,0 +1,266 @@
+"""The identity assistant: reads what the caller sends, proposes, never writes.
+
+Three rules shape it.
+
+1. The model sees pseudonymised values (see pseudonymize.py).
+2. Its only tools are parameterised reads over the context that arrived with the
+   question. It never writes Cypher, and it never sees a database.
+3. Anything that would change the graph comes back as a proposal the user clicks.
+   Only the frontend's mutation call changes anything.
+
+Groq is the primary provider and Gemini the fallback, both on free tiers. On a
+429 or an outage the caller gets a plain "busy" answer instead of an error, which
+is what the dashboard shows.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Protocol
+
+import httpx
+
+from app.config import Settings
+from app.pseudonymize import Pseudonymizer
+from app.schemas import AskResponse, GraphContext, Proposal
+
+logger = logging.getLogger(__name__)
+
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+# MAX_STEPS bounds the tool loop: a model that keeps asking for tools must not
+# keep the request (and a free-tier quota) alive.
+MAX_STEPS = 3
+
+SYSTEM_PROMPT = """You answer questions about one person's identity graph.
+
+Values are pseudonymised: <EMAIL_1>, <NAME_1> and so on stand for real values you
+never see. Reason about which credential supports which fact, and about conflicts.
+
+You have three read-only tools. To use one, reply with JSON only:
+  {"tool": "lookup_attribute", "argument": "<attribute name>"}
+  {"tool": "explain_conflict", "argument": "<conflict id>"}
+  {"tool": "list_credentials", "argument": ""}
+
+When you can answer, reply with JSON only:
+  {"answer": "<two or three sentences>",
+   "proposals": [{"kind": "resolve_conflict", "conflict_id": "<id>",
+                  "preferred_claim_id": "<claim id>", "note": "<why>"}]}
+
+Proposals are suggestions for the user to approve; you never apply them. Leave
+proposals empty when the question needs no change. Never invent a value, a
+credential or a conflict that is not in the context."""
+
+
+class ProviderError(Exception):
+    """The model could not answer: quota, outage or a bad response."""
+
+
+class Provider(Protocol):
+    """What the assistant needs from a language model."""
+
+    name: str
+
+    async def complete(self, system: str, messages: list[dict[str, str]]) -> str: ...
+
+
+@dataclass
+class GroqProvider:
+    """Groq's OpenAI-compatible chat completions (free tier)."""
+
+    api_key: str
+    model: str
+    timeout: float = 20.0
+    name: str = "groq"
+
+    async def complete(self, system: str, messages: list[dict[str, str]]) -> str:
+        payload = {
+            "model": self.model,
+            "temperature": 0.1,
+            "max_tokens": 400,
+            "messages": [{"role": "system", "content": system}, *messages],
+        }
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.post(GROQ_URL, json=payload, headers={"Authorization": f"Bearer {self.api_key}"})
+        if resp.status_code == 429:
+            raise ProviderError("quota")
+        if resp.status_code >= 400:
+            raise ProviderError(f"groq {resp.status_code}")
+        return _first_text(resp.json())
+
+
+@dataclass
+class GeminiProvider:
+    """Gemini's generateContent (free tier), used when Groq is unavailable."""
+
+    api_key: str
+    model: str
+    timeout: float = 20.0
+    name: str = "gemini"
+
+    async def complete(self, system: str, messages: list[dict[str, str]]) -> str:
+        # Gemini has no system role in this API: the instructions go in as user text.
+        contents = [{"role": "user", "parts": [{"text": system}]}]
+        for message in messages:
+            role = "model" if message["role"] == "assistant" else "user"
+            contents.append({"role": role, "parts": [{"text": message["content"]}]})
+        payload = {"contents": contents, "generationConfig": {"temperature": 0.1, "maxOutputTokens": 400}}
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.post(
+                GEMINI_URL.format(model=self.model), json=payload, headers={"x-goog-api-key": self.api_key}
+            )
+        if resp.status_code == 429:
+            raise ProviderError("quota")
+        if resp.status_code >= 400:
+            raise ProviderError(f"gemini {resp.status_code}")
+        body = resp.json()
+        try:
+            return body["candidates"][0]["content"]["parts"][0]["text"]
+        except (KeyError, IndexError) as err:
+            raise ProviderError("gemini returned no text") from err
+
+
+def build_providers(settings: Settings) -> list[Provider]:
+    """Providers in the order they are tried: Groq first, Gemini as the fallback."""
+    providers: list[Provider] = []
+    if settings.groq_api_key:
+        providers.append(GroqProvider(api_key=settings.groq_api_key, model=settings.groq_model, timeout=settings.llm_timeout_seconds))
+    if settings.gemini_api_key:
+        providers.append(GeminiProvider(api_key=settings.gemini_api_key, model=settings.gemini_model, timeout=settings.llm_timeout_seconds))
+    return providers
+
+
+@dataclass
+class Assistant:
+    """Answers a question about a graph slice, with a bounded read-only tool loop."""
+
+    providers: list[Provider] = field(default_factory=list)
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.providers)
+
+    @property
+    def provider_name(self) -> str:
+        return self.providers[0].name if self.providers else "none"
+
+    async def ask(self, question: str, context: GraphContext) -> AskResponse:
+        if not self.providers:
+            raise ProviderError("no provider configured")
+        hidden = Pseudonymizer()
+        messages = [{"role": "user", "content": _render_context(context, hidden) + "\n\nQuestion: " + question}]
+        last_error: ProviderError | None = None
+        for provider in self.providers:
+            try:
+                return await self._run(provider, messages, hidden)
+            except ProviderError as err:
+                logger.warning("assistant provider failed", extra={"provider": provider.name, "reason": str(err)})
+                last_error = err
+        raise last_error or ProviderError("no provider answered")
+
+    async def _run(self, provider: Provider, messages: list[dict[str, str]], hidden: Pseudonymizer) -> AskResponse:
+        context_tools = _Toolbox(messages[0]["content"])
+        for _ in range(MAX_STEPS):
+            reply = await provider.complete(SYSTEM_PROMPT, messages)
+            messages.append({"role": "assistant", "content": reply})
+            parsed = _parse_reply(reply)
+            if parsed is None:
+                # Not JSON: a plain prose answer is still useful, so keep it.
+                return AskResponse(answer=hidden.restore(reply.strip()), provider=provider.name)
+            if "tool" in parsed:
+                result = context_tools.call(str(parsed.get("tool", "")), str(parsed.get("argument", "")))
+                messages.append({"role": "user", "content": f"Tool result:\n{result}"})
+                continue
+            return AskResponse(
+                answer=hidden.restore(str(parsed.get("answer", "")).strip()),
+                provider=provider.name,
+                proposals=_proposals(parsed.get("proposals"), hidden),
+            )
+        return AskResponse(answer="I could not finish that within the steps I am allowed.", provider=provider.name)
+
+
+@dataclass
+class _Toolbox:
+    """The three read-only tools, answering from the context sent with the question."""
+
+    context_text: str
+
+    def call(self, tool: str, argument: str) -> str:
+        if tool == "list_credentials":
+            return self.context_text
+        if tool == "lookup_attribute":
+            return _grep(self.context_text, argument) or f"No credential states {argument}."
+        if tool == "explain_conflict":
+            return _grep(self.context_text, argument) or f"No conflict with id {argument}."
+        return f"Unknown tool {tool}. Use lookup_attribute, explain_conflict or list_credentials."
+
+
+def _render_context(context: GraphContext, hidden: Pseudonymizer) -> str:
+    lines = ["Graph context:"]
+    for attribute, value in sorted(context.attributes.items()):
+        lines.append(f"- {attribute}: {hidden.hide(attribute, str(value))}")
+    if context.conflicts:
+        lines.append("Conflicts:")
+        for conflict in context.conflicts:
+            lines.append(
+                f"- {conflict.conflict_id} ({conflict.attribute}): "
+                f"{hidden.hide(conflict.attribute, conflict.claim_a_value)} vs "
+                f"{hidden.hide(conflict.attribute, conflict.claim_b_value)}"
+            )
+    if context.credentials:
+        lines.append("Credentials: " + ", ".join(context.credentials))
+    return "\n".join(lines)
+
+
+def _grep(text: str, needle: str) -> str:
+    """Return the context lines that mention needle; the tools are searches, not queries."""
+    if not needle:
+        return ""
+    lowered = needle.lower()
+    return "\n".join(line for line in text.splitlines() if lowered in line.lower())
+
+
+def _parse_reply(reply: str) -> dict | None:
+    """Pull the JSON object out of a reply, tolerating a fenced code block around it."""
+    match = re.search(r"\{.*\}", reply, re.DOTALL)
+    if not match:
+        return None
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _proposals(raw: object, hidden: Pseudonymizer) -> list[Proposal]:
+    """Keep only well-formed proposals; a model cannot smuggle in an unknown change."""
+    if not isinstance(raw, list):
+        return []
+    out: list[Proposal] = []
+    for item in raw[:3]:
+        if not isinstance(item, dict) or item.get("kind") != "resolve_conflict":
+            continue
+        conflict_id = str(item.get("conflict_id", "")).strip()
+        preferred = str(item.get("preferred_claim_id", "")).strip()
+        if not conflict_id or not preferred:
+            continue
+        out.append(
+            Proposal(
+                kind="resolve_conflict",
+                conflict_id=conflict_id,
+                preferred_claim_id=preferred,
+                note=hidden.restore(str(item.get("note", "")).strip()),
+            )
+        )
+    return out
+
+
+def _first_text(body: dict) -> str:
+    try:
+        return body["choices"][0]["message"]["content"]
+    except (KeyError, IndexError) as err:
+        raise ProviderError("groq returned no text") from err

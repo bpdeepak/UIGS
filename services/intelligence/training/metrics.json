@@ -1,0 +1,32 @@
+{
+  "trained_on_pairs": 6000,
+  "tested_on_pairs": 2000,
+  "features": [
+    "email_match",
+    "phone_match",
+    "name_similarity",
+    "address_similarity",
+    "dob_match",
+    "shared_issuer",
+    "issued_together",
+    "attribute_overlap"
+  ],
+  "rounds": 120,
+  "depth": 3,
+  "xgboost": {
+    "model": "xgboost",
+    "auc": 0.9184,
+    "precision_at_10": 1.0,
+    "precision_at_threshold": 0.9606,
+    "recall_at_threshold": 0.731,
+    "threshold": 0.6
+  },
+  "baseline": {
+    "model": "baseline",
+    "auc": 0.8693,
+    "precision_at_10": 1.0,
+    "precision_at_threshold": 0.9789,
+    "recall_at_threshold": 0.697,
+    "threshold": 0.6
+  }
+}
