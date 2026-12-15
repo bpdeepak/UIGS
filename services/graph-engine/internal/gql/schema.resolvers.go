@@ -68,6 +68,9 @@ func (r *mutationResolver) AskAssistant(ctx context.Context, question string) (*
 		return nil, codedError(assistant.ErrQuota.Error(), "ASSISTANT_QUOTA")
 	case errors.Is(err, assistant.ErrDisabled):
 		return nil, codedError(assistant.ErrDisabled.Error(), "ASSISTANT_DISABLED")
+	case errors.Is(err, intelclient.ErrAssistantUnavailable):
+		r.log().Error("assistant provider refused the request", "error", err, "user_id", userID)
+		return nil, codedError("the assistant's model refused the request", "ASSISTANT_UNAVAILABLE")
 	case errors.Is(err, intelclient.ErrAssistantBusy), errors.Is(err, intelclient.ErrAssistantDisabled):
 		return nil, codedError("the assistant is busy right now, try again in a minute", "ASSISTANT_BUSY")
 	case err != nil:

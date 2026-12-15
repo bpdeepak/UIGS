@@ -25,6 +25,12 @@ var ErrAssistantBusy = errors.New("assistant is busy")
 // ErrAssistantDisabled means no model key is configured on the service.
 var ErrAssistantDisabled = errors.New("assistant is disabled")
 
+// ErrAssistantUnavailable means the service has a model configured but the provider
+// refused the call: a wrong key, a retired or misspelled model name, a malformed
+// request. Retrying does not fix it the way a rate limit does, so it must not reach
+// the dashboard as "busy".
+var ErrAssistantUnavailable = errors.New("assistant provider refused the request")
+
 // ErrRejected means the intelligence service refused the request itself: a wrong
 // secret, a body it will not parse, a contract the two services no longer share. It
 // does not fix itself the way a timeout does, so callers surface it instead of
@@ -107,6 +113,12 @@ func (c *Client) post(ctx context.Context, path string, payload, out any) error 
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return ErrAssistantBusy
 	case resp.StatusCode == http.StatusServiceUnavailable:
+		// The service uses 503 for both "no key configured" and "the provider
+		// refused", and the two need different fixes. The body says which.
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if bytes.Contains(msg, []byte("assistant_provider_error")) {
+			return fmt.Errorf("%w: %s", ErrAssistantUnavailable, msg)
+		}
 		return ErrAssistantDisabled
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))

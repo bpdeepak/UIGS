@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app import security
-from app.assistant import Assistant, ProviderError, build_providers
+from app.assistant import KIND_QUOTA, Assistant, ProviderError, build_providers
 from app.config import Settings, load_settings
 from app.links import LinkService
 from app.model import LinkModel
@@ -27,6 +27,11 @@ logger = logging.getLogger(__name__)
 # BUSY_ANSWER is what the dashboard shows when the model is rate limited; it is
 # a normal state on a free tier, not an error.
 BUSY_ANSWER = "The assistant is busy right now. Try again in a minute."
+
+# PROVIDER_ANSWER is the other failure: the provider refused the request, which
+# means a wrong key, a retired model name or a malformed call. Retrying will not
+# fix it, so it must not come back as "busy".
+PROVIDER_ANSWER = "The assistant's model refused the request. Check the provider key and model name."
 
 # MAX_BODY_BYTES matches pkg/auth's maxServiceBody. The body is refused before it is
 # read, so an unauthenticated caller cannot make a 512 MB instance buffer for them.
@@ -98,9 +103,13 @@ def create_app(
         try:
             return await app.state.assistant.ask(request.question, request.context)
         except ProviderError as err:
-            logger.warning("assistant unavailable", extra={"reason": str(err)})
-            # 429 with a retry hint is a state the dashboard knows how to show.
-            return JSONResponse(status_code=429, content={"detail": "assistant_busy", "message": BUSY_ANSWER})
+            logger.warning("assistant unavailable (%s): %s", err.kind, err)
+            if err.kind == KIND_QUOTA:
+                # 429 with a retry hint is a state the dashboard knows how to show.
+                return JSONResponse(status_code=429, content={"detail": "assistant_busy", "message": BUSY_ANSWER})
+            return JSONResponse(
+                status_code=503, content={"detail": "assistant_provider_error", "message": PROVIDER_ANSWER}
+            )
 
     return app
 

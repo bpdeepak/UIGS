@@ -30,7 +30,7 @@ class BrokenProvider:
     name = "broken"
 
     async def complete(self, system: str, messages: list[dict[str, str]]) -> str:
-        raise ProviderError("quota")
+        raise ProviderError("groq rate limited", "quota")
 
 
 @pytest.fixture
@@ -133,6 +133,22 @@ def test_a_rate_limited_model_reads_as_busy(settings):
     response = post(client, "/v1/assistant/ask", {"question": "hi", "context": {}}, secret=settings.hmac_secret)
     assert response.status_code == 429
     assert response.json()["detail"] == "assistant_busy"
+
+def test_a_refused_model_is_not_reported_as_busy(settings):
+    """A wrong key or a retired model name must not look like a temporary rate limit."""
+
+    class RefusedProvider:
+        name = "groq"
+
+        async def complete(self, system, messages):
+            raise ProviderError("groq refused model retired-model (404): model_not_found", "rejected")
+
+    app = create_app(settings=settings, assistant=Assistant(providers=[RefusedProvider()]))
+    client = TestClient(app)
+    response = post(client, "/v1/assistant/ask", {"question": "hi", "context": {}}, secret=settings.hmac_secret)
+    assert response.status_code == 503
+    assert response.json()["detail"] == "assistant_provider_error"
+
 
 def test_a_malformed_body_with_a_valid_signature_is_a_client_error(client, settings):
     body = b'{"pairs": "not-a-list"}'

@@ -100,6 +100,21 @@ func TestAsk_MapsTheStatesTheDashboardShows(t *testing.T) {
 	}
 }
 
+func TestAsk_AProviderRefusalIsNotDisabled(t *testing.T) {
+	// Same status as a missing key, different meaning: the model name or key is
+	// wrong, so the dashboard must not tell the visitor to try again later.
+	srv, _, _ := intelligenceStub(t, http.StatusServiceUnavailable, map[string]string{
+		"detail": "assistant_provider_error", "message": "the model refused the request",
+	})
+	_, err := newClient(t, srv.URL, secret).Ask(context.Background(), models.AskRequest{Question: "why?"})
+	if !errors.Is(err, ErrAssistantUnavailable) {
+		t.Fatalf("error = %v, want %v", err, ErrAssistantUnavailable)
+	}
+	if errors.Is(err, ErrAssistantDisabled) {
+		t.Errorf("a refusal must not read as a missing key")
+	}
+}
+
 func TestAsk_ReturnsTheAnswer(t *testing.T) {
 	srv, got, _ := intelligenceStub(t, http.StatusOK, models.AskResponse{
 		Answer: "Keep the newer date.", Provider: "groq",

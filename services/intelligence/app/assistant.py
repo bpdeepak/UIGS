@@ -62,8 +62,25 @@ discarded. Leave proposals empty when the question needs no change. Never invent
 value, a credential or a conflict that is not in the context."""
 
 
+# Provider error kinds. The dashboard shows a different message for each, because
+# "busy, try again" and "this key or model is wrong" need different actions.
+KIND_QUOTA = "quota"
+KIND_REJECTED = "rejected"
+KIND_UNREACHABLE = "unreachable"
+KIND_EMPTY = "empty"
+
+
 class ProviderError(Exception):
-    """The model could not answer: quota, outage or a bad response."""
+    """The model could not answer, with the kind of failure and the provider's words.
+
+    kind is one of KIND_QUOTA (rate limited or out of credit), KIND_REJECTED (the
+    provider refused the request: bad key, unknown model, malformed body),
+    KIND_UNREACHABLE (network, DNS, timeout) or KIND_EMPTY (an answer with no text).
+    """
+
+    def __init__(self, message: str, kind: str = KIND_REJECTED) -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 class Provider(Protocol):
@@ -94,11 +111,15 @@ class GroqProvider:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 resp = await client.post(GROQ_URL, json=payload, headers={"Authorization": f"Bearer {self.api_key}"})
         except httpx.HTTPError as err:
-            raise ProviderError(f"groq unreachable: {type(err).__name__}") from err
+            raise ProviderError(f"groq unreachable: {type(err).__name__}", KIND_UNREACHABLE) from err
         if resp.status_code == 429:
-            raise ProviderError("quota")
+            raise ProviderError(f"groq rate limited: {_provider_text(resp)}", KIND_QUOTA)
+        if resp.status_code >= 500:
+            raise ProviderError(f"groq unavailable ({resp.status_code}): {_provider_text(resp)}", KIND_UNREACHABLE)
         if resp.status_code >= 400:
-            raise ProviderError(f"groq {resp.status_code}")
+            raise ProviderError(
+                f"groq refused model {self.model} ({resp.status_code}): {_provider_text(resp)}", KIND_REJECTED
+            )
         return _first_text(resp.json())
 
 
@@ -124,16 +145,28 @@ class GeminiProvider:
                     GEMINI_URL.format(model=self.model), json=payload, headers={"x-goog-api-key": self.api_key}
                 )
         except httpx.HTTPError as err:
-            raise ProviderError(f"gemini unreachable: {type(err).__name__}") from err
+            raise ProviderError(f"gemini unreachable: {type(err).__name__}", KIND_UNREACHABLE) from err
         if resp.status_code == 429:
-            raise ProviderError("quota")
+            raise ProviderError(f"gemini rate limited: {_provider_text(resp)}", KIND_QUOTA)
+        if resp.status_code >= 500:
+            raise ProviderError(f"gemini unavailable ({resp.status_code}): {_provider_text(resp)}", KIND_UNREACHABLE)
         if resp.status_code >= 400:
-            raise ProviderError(f"gemini {resp.status_code}")
+            raise ProviderError(
+                f"gemini refused model {self.model} ({resp.status_code}): {_provider_text(resp)}", KIND_REJECTED
+            )
         body = resp.json()
         try:
             return body["candidates"][0]["content"]["parts"][0]["text"]
         except (KeyError, IndexError) as err:
-            raise ProviderError("gemini returned no text") from err
+            raise ProviderError(f"gemini returned no text: {_provider_text(resp)}", KIND_EMPTY) from err
+
+
+def _provider_text(response: httpx.Response) -> str:
+    """The provider's own error text, trimmed. It is what makes a failure diagnosable."""
+    try:
+        return " ".join(response.text.split())[:300]
+    except Exception:  # noqa: BLE001 - never let logging the error raise
+        return "<unreadable body>"
 
 
 def build_providers(settings: Settings) -> list[Provider]:
@@ -174,7 +207,9 @@ class Assistant:
                 # failed half way must not leave its partial conversation behind.
                 return await self._run(provider, list(messages), hidden, context)
             except ProviderError as err:
-                logger.warning("assistant provider failed", extra={"provider": provider.name, "reason": str(err)})
+                # The provider's own words are in the message: without them a bad model
+                # name and a rate limit look the same in the logs.
+                logger.warning("assistant provider %s failed (%s): %s", provider.name, err.kind, err)
                 last_error = err
         raise last_error or ProviderError("no provider answered")
 
