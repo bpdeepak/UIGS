@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 from app import security
 from app.assistant import Assistant, ProviderError, build_providers
@@ -71,19 +72,21 @@ def create_app(
 
     @app.post("/v1/links/score", response_model=ScoreResponse)
     async def score_links(body: bytes = Depends(signed_body)) -> ScoreResponse:
-        request = ScoreRequest.model_validate_json(body)
+        request = parse(ScoreRequest, body)
         service: LinkService = app.state.links
+        # threshold 0.0 is a real request, so test for None rather than truthiness.
+        threshold = service.threshold if request.threshold is None else request.threshold
         return ScoreResponse(
             model=service.model_name,
-            threshold=request.threshold or service.threshold,
-            scores=service.score(request.pairs, request.threshold),
+            threshold=threshold,
+            scores=service.score(request.pairs, threshold),
         )
 
     @app.post("/v1/assistant/ask", response_model=AskResponse)
     async def ask(body: bytes = Depends(signed_body)) -> AskResponse | JSONResponse:
         if not app.state.assistant.enabled:
             raise HTTPException(status_code=503, detail="assistant_disabled")
-        request = AskRequest.model_validate_json(body)
+        request = parse(AskRequest, body)
         try:
             return await app.state.assistant.ask(request.question, request.context)
         except ProviderError as err:
@@ -92,3 +95,12 @@ def create_app(
             return JSONResponse(status_code=429, content={"detail": "assistant_busy", "message": BUSY_ANSWER})
 
     return app
+
+
+def parse(model: type, body: bytes):
+    """Parse a signed body, turning a contract violation into a 422 rather than a 500."""
+    try:
+        return model.model_validate_json(body)
+    except ValidationError as err:
+        # The detail names fields and bounds; it never echoes the caller's values.
+        raise HTTPException(status_code=422, detail=err.errors(include_input=False, include_url=False)) from err

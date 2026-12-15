@@ -124,3 +124,33 @@ def test_a_rate_limited_model_reads_as_busy(settings):
     response = post(client, "/v1/assistant/ask", {"question": "hi", "context": {}}, secret=settings.hmac_secret)
     assert response.status_code == 429
     assert response.json()["detail"] == "assistant_busy"
+
+def test_a_malformed_body_with_a_valid_signature_is_a_client_error(client, settings):
+    body = b'{"pairs": "not-a-list"}'
+    timestamp, signature = security.sign(settings.hmac_secret, "POST", "/v1/links/score", body)
+    response = client.post(
+        "/v1/links/score",
+        content=body,
+        headers={security.TIMESTAMP_HEADER: timestamp, security.SIGNATURE_HEADER: signature},
+    )
+    assert response.status_code == 422
+
+
+def test_an_oversized_attribute_map_is_refused(client, settings):
+    body = {
+        "pairs": [
+            {
+                "pair_id": "p1",
+                "left": {"attributes": {f"a{i}": "v" for i in range(500)}},
+                "right": {"attributes": {"email": "a@example.com"}},
+            }
+        ]
+    }
+    assert post(client, "/v1/links/score", body, secret=settings.hmac_secret).status_code == 422
+
+
+def test_a_threshold_of_zero_is_honoured(client, settings):
+    body = dict(SCORE_BODY, threshold=0.0)
+    response = post(client, "/v1/links/score", body, secret=settings.hmac_secret)
+    assert response.status_code == 200
+    assert response.json()["threshold"] == 0.0

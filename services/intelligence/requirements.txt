@@ -1,10 +1,10 @@
 # Runtime dependencies for the intelligence service. Pinned: the free Render
-# instance rebuilds from this file and a surprise upgrade should be a decision.
+# instance rebuilds from this file, and a surprise upgrade should be a decision.
 fastapi==0.162.5
-uvicorn[standard]==0.54.0
+# Plain uvicorn, not uvicorn[standard]: the extra pulls uvloop, httptools,
+# watchfiles and PyYAML, none of which a single-worker free instance needs.
+uvicorn==0.54.0
 pydantic==2.14.4
 httpx==0.29.0
-# The model path needs xgboost and numpy; the baseline path imports neither.
+# xgboost brings numpy with it; the baseline path imports neither.
 xgboost==3.2.0
-numpy==2.2.6
-pyyaml==6.0.2

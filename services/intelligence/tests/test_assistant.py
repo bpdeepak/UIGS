@@ -99,3 +99,18 @@ def test_the_tool_loop_is_bounded():
 def test_no_provider_raises():
     with pytest.raises(ProviderError):
         ask(Assistant(providers=[]))
+
+def test_a_huge_context_is_truncated_before_it_reaches_a_model():
+    from app.assistant import MAX_CONTEXT_CHARS, _render_context
+    from app.pseudonymize import Pseudonymizer
+
+    big = GraphContext(
+        attributes={f"attribute_{i}": "v" * 200 for i in range(100)},
+        conflicts=[
+            ConflictView(conflict_id=f"c{i}", attribute="name", claim_a_value="a" * 200, claim_b_value="b" * 200)
+            for i in range(20)
+        ],
+    )
+    text = _render_context(big, Pseudonymizer())
+    # Pseudonymisation keeps values short; the cap is the backstop for a large graph.
+    assert len(text) <= MAX_CONTEXT_CHARS + len("\n(context truncated)")

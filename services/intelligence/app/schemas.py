@@ -2,15 +2,30 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+# Bounds on one request. graph-engine already caps the number of pairs, but the
+# service is the boundary: a signed caller that sends a huge attribute map must be
+# refused here rather than buffered.
+MAX_ATTRIBUTES = 200
+MAX_ATTRIBUTE_NAME = 128
+MAX_VALUE_CHARS = 4096
 
 
 class Side(BaseModel):
     """One credential's view of a person: its claims plus where it came from."""
 
-    attributes: dict[str, str] = Field(default_factory=dict)
-    issuer: str = ""
-    issuance_date: str = ""
+    attributes: dict[str, str] = Field(default_factory=dict, max_length=MAX_ATTRIBUTES)
+    issuer: str = Field(default="", max_length=512)
+    issuance_date: str = Field(default="", max_length=64)
+
+    @field_validator("attributes")
+    @classmethod
+    def _bounded(cls, value: dict[str, str]) -> dict[str, str]:
+        for name, text in value.items():
+            if len(name) > MAX_ATTRIBUTE_NAME or len(text) > MAX_VALUE_CHARS:
+                raise ValueError("an attribute name or value is longer than the service accepts")
+        return value
 
 
 class Pair(BaseModel):

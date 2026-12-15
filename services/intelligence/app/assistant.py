@@ -36,6 +36,10 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:ge
 # keep the request (and a free-tier quota) alive.
 MAX_STEPS = 3
 
+# MAX_CONTEXT_CHARS bounds the prompt. The caller sends one value per attribute, but a
+# large graph must not turn one question into a huge token bill.
+MAX_CONTEXT_CHARS = 4000
+
 SYSTEM_PROMPT = """You answer questions about one person's identity graph.
 
 Values are pseudonymised: <EMAIL_1>, <NAME_1> and so on stand for real values you
@@ -213,7 +217,10 @@ def _render_context(context: GraphContext, hidden: Pseudonymizer) -> str:
             )
     if context.credentials:
         lines.append("Credentials: " + ", ".join(context.credentials))
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    if len(text) > MAX_CONTEXT_CHARS:
+        text = text[:MAX_CONTEXT_CHARS] + "\n(context truncated)"
+    return text
 
 
 def _grep(text: str, needle: str) -> str:

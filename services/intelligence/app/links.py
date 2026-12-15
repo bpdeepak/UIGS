@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 
 from app.model import LinkModel
 from app.schemas import Pair, Score
@@ -39,7 +40,8 @@ class LinkService:
             logger.warning("dropping %d pairs beyond the limit of %d", len(pairs) - len(kept), self._max_pairs)
         out: list[Score] = []
         for pair in kept:
-            score, contributions = self._model.score(pair.left, pair.right)
+            raw, contributions = self._model.score(pair.left, pair.right)
+            score = clamp(raw)
             out.append(
                 Score(
                     pair_id=pair.pair_id,
@@ -49,3 +51,10 @@ class LinkService:
                 )
             )
         return out
+
+
+def clamp(score: float) -> float:
+    """A score is always a finite number in [0, 1]: a NaN would serialise to invalid JSON."""
+    if math.isnan(score):
+        return 0.0
+    return min(1.0, max(0.0, score))
