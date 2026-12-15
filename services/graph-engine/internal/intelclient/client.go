@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/uigs/pkg/auth"
@@ -56,12 +57,21 @@ type ScoreResult struct {
 	Scores    []models.LinkScore `json:"scores"`
 }
 
+// identityTTL bounds how stale the reported model and prompt version may be. A
+// redeploy shows up in the answer cache key within a minute.
+const identityTTL = time.Minute
+
 // Client talks to the intelligence service.
 type Client struct {
 	base string
 	key  *auth.ServiceKey
 	http *http.Client
 	now  func() time.Time
+
+	mu            sync.Mutex
+	identityModel string
+	identityPrompt string
+	identityAt    time.Time
 }
 
 // NewClient needs the service's base URL and the shared internal secret.
@@ -87,6 +97,44 @@ func (c *Client) Score(ctx context.Context, pairs []models.LinkPair, threshold f
 	var result ScoreResult
 	err := c.post(ctx, "/v1/links/score", map[string]any{"pairs": pairs, "threshold": threshold}, &result)
 	return result, err
+}
+
+// AssistantIdentity names the model and prompt the service is answering with, so an
+// answer cached under one of them is not served after either changes. The values come
+// from the service's own /health and are held for a minute; an unreachable service
+// reports empty strings, which simply keeps the current cache entries.
+func (c *Client) AssistantIdentity(ctx context.Context) (model, promptVersion string) {
+	c.mu.Lock()
+	if !c.identityAt.IsZero() && c.now().Sub(c.identityAt) < identityTTL {
+		model, promptVersion = c.identityModel, c.identityPrompt
+		c.mu.Unlock()
+		return model, promptVersion
+	}
+	c.mu.Unlock()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/health", nil)
+	if err != nil {
+		return "", ""
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", ""
+	}
+	var body struct {
+		Model  string `json:"assistant_model"`
+		Prompt string `json:"assistant_prompt_version"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<10)).Decode(&body); err != nil {
+		return "", ""
+	}
+	c.mu.Lock()
+	c.identityModel, c.identityPrompt, c.identityAt = body.Model, body.Prompt, c.now()
+	c.mu.Unlock()
+	return body.Model, body.Prompt
 }
 
 // Ask sends one question about a graph slice.

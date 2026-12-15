@@ -36,6 +36,11 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:ge
 # keep the request (and a free-tier quota) alive.
 MAX_STEPS = 3
 
+# ASSISTANT_PROMPT_VERSION identifies this prompt and reply protocol. graph-engine
+# puts it in the answer cache key, so changing the prompt invalidates answers that
+# were produced by the previous one instead of serving them for hours.
+ASSISTANT_PROMPT_VERSION = "2026-12-15.3"
+
 # MAX_OUTPUT_TOKENS is generous on purpose. A JSON answer with one proposal runs to a
 # few hundred tokens, and a reply cut off mid-object cannot be parsed at all: a tight
 # budget turns a small model's long-winded answer into an unreadable one.
@@ -47,7 +52,9 @@ MAX_OUTPUT_TOKENS = 1200
 REPAIR_PROMPT = (
     "That reply could not be read. Answer with one JSON object only, no prose and no code "
     'fence: either {"tool": "<name>", "argument": "<text>"} or '
-    '{"answer": "<two or three sentences>", "proposals": []}.'
+    '{"answer": "<two or three sentences>", "proposals": []}. If the graph context does not '
+    'cover the question, say exactly that in the answer field: '
+    '{"answer": "Your credentials do not state that.", "proposals": []}.'
 )
 
 # MAX_CONTEXT_CHARS bounds the prompt. The caller sends one value per attribute, but a
@@ -73,7 +80,22 @@ When you can answer, reply with JSON only:
 Proposals are suggestions for the user to approve; you never apply them. A
 proposal must name a claim id that appears in the context: anything else is
 discarded. Leave proposals empty when the question needs no change. Never invent a
-value, a credential or a conflict that is not in the context."""
+value, a credential or a conflict that is not in the context.
+
+Worked example. Given a context that lists "email: <EMAIL_1>" and one conflict on
+dateOfBirth, and the question "which date of birth is right?", a good reply is:
+  {"tool": "lookup_attribute", "argument": "dateOfBirth"}
+and, once the tool result comes back, a good final reply is:
+  {"answer": "<DATE_1> appears in one credential and <DATE_2> in another; the
+   conflict on dateOfBirth is the one to settle.",
+   "proposals": [{"kind": "resolve_conflict", "conflict_id": "<id from the context>",
+                  "preferred_claim_id": "<claim id from the context>",
+                  "note": "<why that claim wins>"}]}
+
+The question is never an attribute name. Read the context, then answer about what
+is in it. If the context genuinely does not cover the question, say so in the answer
+field: {"answer": "Your credentials do not state that.", "proposals": []}. Never
+reply in prose."""
 
 
 # Provider error kinds. The dashboard shows a different message for each, because
@@ -207,6 +229,11 @@ class Assistant:
     def provider_name(self) -> str:
         return self.providers[0].name if self.providers else "none"
 
+    @property
+    def provider_model(self) -> str:
+        """The model name the first provider is asked for, for /health and the cache key."""
+        return getattr(self.providers[0], "model", "") if self.providers else ""
+
     async def ask(self, question: str, context: GraphContext) -> AskResponse:
         if not self.providers:
             raise ProviderError("no provider configured")
@@ -227,13 +254,32 @@ class Assistant:
                 last_error = err
         raise last_error or ProviderError("no provider answered")
 
+    async def _complete(self, provider: Provider, messages: list[dict[str, str]], prefill: bool) -> str:
+        """Ask the model, opening the JSON object for it when asked to.
+
+        A small model left to itself writes prose about the question. Opening the
+        assistant turn with "{" leaves it no room to do anything but continue the
+        object. A provider that refuses a trailing assistant turn gets one plain
+        request instead, so this can never be the reason a question fails.
+        """
+        if not prefill:
+            return await provider.complete(SYSTEM_PROMPT, messages)
+        opened = [*messages, {"role": "assistant", "content": "{"}]
+        try:
+            return "{" + await provider.complete(SYSTEM_PROMPT, opened)
+        except ProviderError as err:
+            if err.kind != KIND_REJECTED:
+                raise
+            logger.info("provider %s refused the JSON prefill, asking plainly", provider.name)
+            return await provider.complete(SYSTEM_PROMPT, messages)
+
     async def _run(
         self, provider: Provider, messages: list[dict[str, str]], hidden: Pseudonymizer, context: GraphContext
     ) -> AskResponse:
         context_tools = _Toolbox(messages[0]["content"])
         repaired = False
         for _ in range(MAX_STEPS):
-            reply = await provider.complete(SYSTEM_PROMPT, messages)
+            reply = await self._complete(provider, messages, prefill=not repaired)
             messages.append({"role": "assistant", "content": reply})
             parsed = _parse_reply(reply)
             if parsed is None or not _usable(parsed):

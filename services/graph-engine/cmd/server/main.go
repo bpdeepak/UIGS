@@ -94,8 +94,9 @@ func run(logger *slog.Logger) error {
 	// The scorer and the assistant live in the Python service. Without its URL both
 	// features are off and everything else works as before.
 	var (
-		scorer links.Scorer
-		asker  assistant.Client
+		scorer   links.Scorer
+		asker    assistant.Client
+		identity assistant.Identity
 	)
 	if cfg.IntelligenceURL == "" {
 		logger.Warn("INTELLIGENCE_URL not set: link suggestions and the assistant are off")
@@ -104,7 +105,7 @@ func run(logger *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("intelligence client: %w", err)
 		}
-		scorer, asker = intel, intel
+		scorer, asker, identity = intel, intel, intel
 	}
 	// A recorded decision is what makes an answer survive a graph rebuild, so the
 	// same client serves both: conflict resolutions and link answers.
@@ -115,7 +116,8 @@ func run(logger *slog.Logger) error {
 	linkSvc = links.New(store, scorer, labels, nil, links.Config{
 		Threshold: cfg.LinkThreshold, MaxPairs: cfg.LinkMaxPairs,
 	}, logger)
-	askSvc = assistant.New(store, asker, nil, nil, assistant.Config{DailyQuota: cfg.AssistantQuota}, logger)
+	askSvc = assistant.New(store, asker, nil, nil, assistant.Config{DailyQuota: cfg.AssistantQuota}, logger).
+		WithIdentity(identity)
 	resolver.Links = linkSvc
 	resolver.Assistant = askSvc
 
@@ -129,7 +131,7 @@ func run(logger *slog.Logger) error {
 			Threshold: cfg.LinkThreshold, MaxPairs: cfg.LinkMaxPairs,
 		}, logger)
 		askSvc = assistant.New(store, asker, assistant.NewRedisBudget(rdb), assistant.NewRedisCache(rdb, logger),
-			assistant.Config{DailyQuota: cfg.AssistantQuota}, logger)
+			assistant.Config{DailyQuota: cfg.AssistantQuota}, logger).WithIdentity(identity)
 		resolver.Links = linkSvc
 		resolver.Assistant = askSvc
 		changed := func(ctx context.Context, userID string) {

@@ -196,3 +196,41 @@ func TestScore_GivesUpWhenTheCallerCancels(t *testing.T) {
 		t.Errorf("call took %v, want it to stop with the context", elapsed)
 	}
 }
+
+
+func TestAssistantIdentity_ComesFromHealth(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/health" {
+			t.Errorf("path = %s, want /health", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"status": "healthy", "assistant": "groq",
+			"assistant_model": "openai/gpt-oss-20b", "assistant_prompt_version": "2026-12-15.3",
+		})
+	}))
+	defer srv.Close()
+
+	client := newClient(t, srv.URL, secret)
+	model, prompt := client.AssistantIdentity(context.Background())
+	if model != "openai/gpt-oss-20b" || prompt != "2026-12-15.3" {
+		t.Fatalf("identity = %q/%q", model, prompt)
+	}
+	// Held for a minute, so asking again does not cost a request per question.
+	if _, _ = client.AssistantIdentity(context.Background()); calls != 1 {
+		t.Errorf("health calls = %d, want 1", calls)
+	}
+}
+
+func TestAssistantIdentity_IsEmptyWhenTheServiceIsUnreachable(t *testing.T) {
+	client, err := NewClient("http://127.0.0.1:1", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, prompt := client.AssistantIdentity(context.Background())
+	if model != "" || prompt != "" {
+		t.Errorf("identity = %q/%q, want empty", model, prompt)
+	}
+}

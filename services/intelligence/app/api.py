@@ -16,7 +16,14 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app import security
-from app.assistant import KIND_EMPTY, KIND_QUOTA, Assistant, ProviderError, build_providers
+from app.assistant import (
+    ASSISTANT_PROMPT_VERSION,
+    KIND_EMPTY,
+    KIND_QUOTA,
+    Assistant,
+    ProviderError,
+    build_providers,
+)
 from app.config import Settings, load_settings
 from app.links import LinkService
 from app.model import LinkModel
@@ -87,6 +94,10 @@ def create_app(
             "version": "1.0.0",
             "model": app.state.links.model_name,
             "assistant": app.state.assistant.provider_name if app.state.assistant.enabled else "disabled",
+            # graph-engine reads these to key its answer cache: an answer from the old
+            # model or the old prompt must not be served after either changes.
+            "assistant_model": app.state.assistant.provider_model,
+            "assistant_prompt_version": ASSISTANT_PROMPT_VERSION,
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
 

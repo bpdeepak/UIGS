@@ -181,3 +181,58 @@ def test_an_empty_answer_is_a_clear_failure():
     with pytest.raises(ProviderError) as raised:
         ask(Assistant(providers=[provider]))
     assert raised.value.kind == "empty"
+
+
+class RecordingProvider:
+    """Returns a scripted continuation and keeps what it was sent."""
+
+    name = "recording"
+
+    def __init__(self, replies: list[str]) -> None:
+        self.replies = replies
+        self.sent: list[list[dict[str, str]]] = []
+
+    async def complete(self, system: str, messages: list[dict[str, str]]) -> str:
+        self.sent.append([dict(m) for m in messages])
+        return self.replies[min(len(self.sent) - 1, len(self.replies) - 1)]
+
+
+class PrefillRefusingProvider:
+    """Refuses a trailing assistant turn, the way some providers do."""
+
+    name = "refuser"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def complete(self, system: str, messages: list[dict[str, str]]) -> str:
+        self.calls += 1
+        if messages[-1]["role"] == "assistant":
+            raise ProviderError("400 trailing assistant turn", "rejected")
+        return json.dumps({"answer": "Plainly asked, plainly answered."})
+
+
+def test_the_assistant_turn_is_opened_as_a_json_object():
+    provider = RecordingProvider(['"answer": "Two credentials state <EMAIL_1>."}'])
+    answer = ask(Assistant(providers=[provider]))
+    assert answer.answer == "Two credentials state deepak@example.com."
+    assert provider.sent[-1][-1] == {"role": "assistant", "content": "{"}
+
+
+def test_a_provider_that_refuses_the_prefill_is_asked_plainly():
+    provider = PrefillRefusingProvider()
+    answer = ask(Assistant(providers=[provider]))
+    assert answer.answer == "Plainly asked, plainly answered."
+    assert provider.calls == 2
+
+
+def test_prose_after_the_repair_turn_is_an_answer_not_a_loop():
+    provider = ScriptedProvider(["I cannot answer that from these credentials."])
+    answer = ask(Assistant(providers=[provider]))
+    assert answer.answer == "I cannot answer that from these credentials."
+    assert provider.calls == 2
+
+
+def test_an_unanswerable_question_can_say_so():
+    provider = ScriptedProvider([json.dumps({"answer": "Your credentials do not state that.", "proposals": []})])
+    assert ask(Assistant(providers=[provider])).answer == "Your credentials do not state that."

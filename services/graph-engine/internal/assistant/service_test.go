@@ -176,22 +176,60 @@ func TestAsk_IsOffWithoutAClient(t *testing.T) {
 }
 
 func TestFingerprint_TracksTheGraph(t *testing.T) {
-	before, err := fingerprint("why?", graphContext())
+	before, err := fingerprint("why?", graphContext(), "model-a", "prompt-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	changed := graphContext()
 	changed.Attributes["name"] = "Someone Else"
-	after, err := fingerprint("why?", changed)
+	after, err := fingerprint("why?", changed, "model-a", "prompt-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if before == after {
 		t.Error("a changed graph must not reuse an answer")
 	}
-	same, _ := fingerprint("why?", graphContext())
+	same, _ := fingerprint("why?", graphContext(), "model-a", "prompt-1")
 	if same != before {
 		t.Error("the same question on the same graph must hit the cache")
+	}
+}
+
+func TestFingerprint_TracksTheModelAndPrompt(t *testing.T) {
+	// An answer produced by a different model, or by a different prompt, is not an
+	// answer to this question any more: the cache key has to move with both.
+	base, _ := fingerprint("why?", graphContext(), "model-a", "prompt-1")
+	otherModel, _ := fingerprint("why?", graphContext(), "model-b", "prompt-1")
+	otherPrompt, _ := fingerprint("why?", graphContext(), "model-a", "prompt-2")
+	if base == otherModel {
+		t.Error("a model change must not reuse an answer")
+	}
+	if base == otherPrompt {
+		t.Error("a prompt change must not reuse an answer")
+	}
+}
+
+type fixedIdentity struct{ model, prompt string }
+
+func (f fixedIdentity) AssistantIdentity(context.Context) (string, string) { return f.model, f.prompt }
+
+func TestAsk_KeysTheCacheByTheModelAndPrompt(t *testing.T) {
+	store := &fakeStore{context: graphContext()}
+	cache := &recordingCache{}
+	service := New(store, &fakeClient{}, nil, cache, Config{}, quiet()).
+		WithIdentity(fixedIdentity{model: "model-a", prompt: "prompt-1"})
+	if _, err := service.Ask(context.Background(), "u1", "why?"); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	first := cache.savedKey
+
+	other := New(store, &fakeClient{}, nil, cache, Config{}, quiet()).
+		WithIdentity(fixedIdentity{model: "model-b", prompt: "prompt-1"})
+	if _, err := other.Ask(context.Background(), "u1", "why?"); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	if cache.savedKey == first {
+		t.Error("a different model must write under a different key")
 	}
 }
 
@@ -205,4 +243,17 @@ func TestAsk_RefusesAnOversizedQuestion(t *testing.T) {
 	if client.calls != 0 {
 		t.Error("an oversized question must not reach the model")
 	}
+}
+
+
+type recordingCache struct {
+	savedKey string
+}
+
+func (c *recordingCache) Load(context.Context, string, string) (models.AskResponse, bool) {
+	return models.AskResponse{}, false
+}
+
+func (c *recordingCache) Save(_ context.Context, _ string, key string, _ models.AskResponse) {
+	c.savedKey = key
 }

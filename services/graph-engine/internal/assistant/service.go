@@ -39,6 +39,13 @@ type Client interface {
 	Ask(ctx context.Context, req models.AskRequest) (models.AskResponse, error)
 }
 
+// Identity reports the model and prompt the answers come from (optional). Including
+// them in the cache key is what stops an answer produced by an old model or an old
+// prompt from being served after either changed.
+type Identity interface {
+	AssistantIdentity(ctx context.Context) (model, promptVersion string)
+}
+
 // Budget charges one question against the caller's daily allowance (optional).
 type Budget interface {
 	Take(ctx context.Context, userID string, limit int) (ok bool, err error)
@@ -60,8 +67,9 @@ type Config struct {
 type Service struct {
 	store  Store
 	client Client // nil when no intelligence service is configured
-	budget Budget // nil disables the quota
-	cache  Cache  // nil disables caching
+	budget   Budget   // nil disables the quota
+	cache    Cache    // nil disables caching
+	identity Identity // nil leaves the model out of the cache key
 	cfg    Config
 	logger *slog.Logger
 }
@@ -72,6 +80,12 @@ func New(store Store, client Client, budget Budget, cache Cache, cfg Config, log
 		cfg.DailyQuota = 20
 	}
 	return &Service{store: store, client: client, budget: budget, cache: cache, cfg: cfg, logger: logger}
+}
+
+// WithIdentity attaches the model and prompt the answers come from. Safe with nil.
+func (s *Service) WithIdentity(id Identity) *Service {
+	s.identity = id
+	return s
 }
 
 // Enabled reports whether questions can be answered at all.
@@ -90,7 +104,11 @@ func (s *Service) Ask(ctx context.Context, userID, question string) (models.AskR
 	if err != nil {
 		return models.AskResponse{}, err
 	}
-	fingerprint, err := fingerprint(question, graphContext)
+	model, promptVersion := "", ""
+	if s.identity != nil {
+		model, promptVersion = s.identity.AssistantIdentity(ctx)
+	}
+	fingerprint, err := fingerprint(question, graphContext, model, promptVersion)
 	if err != nil {
 		return models.AskResponse{}, err
 	}
@@ -146,11 +164,13 @@ func knownClaims(proposals []models.LinkProposal, conflicts []models.AskConflict
 
 // fingerprint identifies a question against the graph it was asked about, so an
 // answer is never served for a graph that has changed since.
-func fingerprint(question string, graphContext models.AskContext) (string, error) {
+func fingerprint(question string, graphContext models.AskContext, model, promptVersion string) (string, error) {
 	raw, err := json.Marshal(struct {
-		Question string            `json:"question"`
-		Context  models.AskContext `json:"context"`
-	}{Question: question, Context: graphContext})
+		Question      string            `json:"question"`
+		Context       models.AskContext `json:"context"`
+		Model         string            `json:"model"`
+		PromptVersion string            `json:"prompt_version"`
+	}{Question: question, Context: graphContext, Model: model, PromptVersion: promptVersion})
 	if err != nil {
 		return "", fmt.Errorf("fingerprinting question: %w", err)
 	}
