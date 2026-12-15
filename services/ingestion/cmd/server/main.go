@@ -153,6 +153,10 @@ func run(logger *slog.Logger) error {
 	// Only the graph engine records decisions: it has checked the conflict against the graph.
 	router.POST("/internal/v1/decisions", auth.RequireService(serviceKey, nil),
 		handlers.NewDecisionHandler(repo, relay, logger).Record)
+	// Same rule for link answers: only the graph engine, which has checked both
+	// credentials belong to the caller.
+	router.POST("/internal/v1/link-decisions", auth.RequireService(serviceKey, nil),
+		handlers.NewLinkDecisionHandler(repo, relay, logger).Record)
 	if demoID != "" {
 		// Called by the nightly GitHub workflow, which signs with the same secret.
 		router.POST("/internal/v1/demo/reset", auth.RequireService(serviceKey, nil),
