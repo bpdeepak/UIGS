@@ -15,6 +15,10 @@ const (
 	// SourceTypeReset replaces a user's whole graph with the credentials it carries.
 	// Only the signed demo-reset endpoint records these.
 	SourceTypeReset SourceType = "RESET"
+	// SourceTypeLink is a user's answer to a suggested link between two credentials.
+	// Only the graph engine records these, over a signed internal call, and they are
+	// the labels the link scorer is retrained on.
+	SourceTypeLink SourceType = "LINK"
 )
 
 // Reset is the payload of a RESET event. Each credential keeps its own event id

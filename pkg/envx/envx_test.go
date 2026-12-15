@@ -82,3 +82,18 @@ func TestAppEnv_FailsClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestFloat(t *testing.T) {
+	t.Setenv("LINK_THRESHOLD", "")
+	if got, err := Float("LINK_THRESHOLD", 0.6); err != nil || got != 0.6 {
+		t.Errorf("unset = %v, %v; want the fallback", got, err)
+	}
+	t.Setenv("LINK_THRESHOLD", "0.75")
+	if got, err := Float("LINK_THRESHOLD", 0.6); err != nil || got != 0.75 {
+		t.Errorf("set = %v, %v; want 0.75", got, err)
+	}
+	t.Setenv("LINK_THRESHOLD", "high")
+	if _, err := Float("LINK_THRESHOLD", 0.6); err == nil || !strings.Contains(err.Error(), "must be a number") {
+		t.Errorf("error = %v, want a readable message naming the variable", err)
+	}
+}
