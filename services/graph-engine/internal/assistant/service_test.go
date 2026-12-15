@@ -65,8 +65,12 @@ func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)
 
 func graphContext() models.AskContext {
 	return models.AskContext{
-		Attributes:  map[string]string{"name": "B P Deepak"},
-		Conflicts:   []models.AskConflict{{ConflictID: "c1", Attribute: "dateOfBirth", ClaimAValue: "2004-12-26", ClaimBValue: "2004-12-25"}},
+		Attributes: map[string]string{"name": "B P Deepak"},
+		Conflicts: []models.AskConflict{{
+			ConflictID: "c1", Attribute: "dateOfBirth",
+			ClaimAID: "claim-a", ClaimAValue: "2004-12-26",
+			ClaimBID: "claim-b", ClaimBValue: "2004-12-25",
+		}},
 		Credentials: []string{"cred-1"},
 	}
 }
@@ -111,6 +115,35 @@ func TestAsk_StopsAtTheDailyQuota(t *testing.T) {
 	service := New(&fakeStore{context: graphContext()}, &fakeClient{}, &fakeBudget{ok: false}, nil, Config{DailyQuota: 1}, quiet())
 	if _, err := service.Ask(context.Background(), "u1", "hello?"); !errors.Is(err, ErrQuota) {
 		t.Errorf("error = %v, want ErrQuota", err)
+	}
+}
+
+func TestAsk_DoesNotChargeForAnAnswerThatFailed(t *testing.T) {
+	budget := &fakeBudget{ok: true}
+	service := New(&fakeStore{context: graphContext()}, &fakeClient{err: errors.New("provider timed out")}, budget, nil, Config{DailyQuota: 5}, quiet())
+	if _, err := service.Ask(context.Background(), "u1", "hello?"); err == nil {
+		t.Fatal("a provider failure must surface")
+	}
+	if budget.calls != 0 {
+		t.Errorf("budget charged %d times for a failed answer, want 0", budget.calls)
+	}
+}
+
+func TestAsk_DropsProposalsThatNameAClaimItNeverSent(t *testing.T) {
+	client := &fakeClient{answer: models.AskResponse{
+		Answer: "Use the 26th.",
+		Proposals: []models.LinkProposal{
+			{Kind: "resolve_conflict", ConflictID: "c1", PreferredClaimID: "claim-a"},
+			{Kind: "resolve_conflict", ConflictID: "c1", PreferredClaimID: "claim-invented"},
+		},
+	}}
+	service := New(&fakeStore{context: graphContext()}, client, nil, nil, Config{}, quiet())
+	got, err := service.Ask(context.Background(), "u1", "which date of birth?")
+	if err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	if len(got.Proposals) != 1 || got.Proposals[0].PreferredClaimID != "claim-a" {
+		t.Errorf("proposals = %+v, want only the claim that was in the context", got.Proposals)
 	}
 }
 

@@ -99,8 +99,13 @@ func (s *Service) Ask(ctx context.Context, userID, question string) (models.AskR
 			return cached, nil
 		}
 	}
-	// The budget is charged only for questions that will reach the model: a cached
-	// answer costs the user nothing.
+	answer, err := s.client.Ask(ctx, models.AskRequest{Question: question, Context: graphContext})
+	if err != nil {
+		return models.AskResponse{}, err
+	}
+	// The question is charged after the model answered, so a provider timeout or a
+	// rate limit does not cost the user one of their questions. A user who is already
+	// over quota still pays for this one model call; that is the cheaper mistake.
 	if s.budget != nil {
 		ok, err := s.budget.Take(ctx, userID, s.cfg.DailyQuota)
 		if err != nil {
@@ -110,17 +115,33 @@ func (s *Service) Ask(ctx context.Context, userID, question string) (models.AskR
 			return models.AskResponse{}, ErrQuota
 		}
 	}
-
-	answer, err := s.client.Ask(ctx, models.AskRequest{Question: question, Context: graphContext})
-	if err != nil {
-		return models.AskResponse{}, err
-	}
+	// A proposal is only actionable if it names a claim the model was shown: the
+	// model cannot know a claim id it never saw, so one that comes back is made up.
+	answer.Proposals = knownClaims(answer.Proposals, graphContext.Conflicts)
 	if s.cache != nil {
 		s.cache.Save(ctx, userID, fingerprint, answer)
 	}
 	s.log().Info("assistant answered", "user_id", userID, "provider", answer.Provider,
 		"proposals", len(answer.Proposals), "conflicts", len(graphContext.Conflicts))
 	return answer, nil
+}
+
+// knownClaims drops proposals that do not name a claim from the context.
+func knownClaims(proposals []models.LinkProposal, conflicts []models.AskConflict) []models.LinkProposal {
+	if len(proposals) == 0 {
+		return proposals
+	}
+	known := make(map[string]bool, 2*len(conflicts))
+	for _, c := range conflicts {
+		known[c.ClaimAID], known[c.ClaimBID] = true, true
+	}
+	kept := proposals[:0]
+	for _, p := range proposals {
+		if known[p.PreferredClaimID] {
+			kept = append(kept, p)
+		}
+	}
+	return kept
 }
 
 // fingerprint identifies a question against the graph it was asked about, so an

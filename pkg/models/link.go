@@ -56,11 +56,15 @@ type AskContext struct {
 	Credentials []string          `json:"credentials"`
 }
 
-// AskConflict is one unresolved conflict, as the assistant needs to see it.
+// AskConflict is one unresolved conflict, as the assistant needs to see it. The claim
+// ids travel with the values: a proposal has to name a claim that exists, and the
+// model cannot invent one it was never shown.
 type AskConflict struct {
 	ConflictID  string `json:"conflict_id"`
 	Attribute   string `json:"attribute"`
+	ClaimAID    string `json:"claim_a_id"`
 	ClaimAValue string `json:"claim_a_value"`
+	ClaimBID    string `json:"claim_b_id"`
 	ClaimBValue string `json:"claim_b_value"`
 }
 
