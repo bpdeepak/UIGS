@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,5 +125,46 @@ func TestNewClient_Validation(t *testing.T) {
 	}
 	if _, err := NewClient("http://x", "short"); err == nil {
 		t.Error("want an error for a short secret")
+	}
+}
+
+func TestScore_RefusesAnOversizedResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		// More than the client will buffer.
+		_, _ = w.Write([]byte(`{"model":"` + strings.Repeat("x", maxResponseBody) + `"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	_, err := newClient(t, srv.URL, secret).Score(context.Background(), nil, 0.6)
+	if !errors.Is(err, errUnexpectedStatus) {
+		t.Fatalf("error = %v, want the response to be refused", err)
+	}
+	if !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("error = %v, want it to say the response was too large", err)
+	}
+}
+
+func TestScore_GivesUpWhenTheCallerCancels(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release // hold the request until the test lets go
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := newClient(t, srv.URL, secret).Score(ctx, nil, 0.6)
+	if err == nil {
+		t.Fatal("want an error when the context expires")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) && !strings.Contains(err.Error(), "deadline") {
+		t.Errorf("error = %v, want the deadline to be reported", err)
+	}
+	// The client timeout is 30 s; the context must be what ends the call.
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("call took %v, want it to stop with the context", elapsed)
 	}
 }

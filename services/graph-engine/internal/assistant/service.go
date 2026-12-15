@@ -22,6 +22,13 @@ var ErrDisabled = errors.New("assistant is not configured")
 // ErrQuota means the user has asked as many questions as their daily budget allows.
 var ErrQuota = errors.New("daily question limit reached")
 
+// ErrQuestionTooLong means the question is longer than a prompt should carry.
+var ErrQuestionTooLong = errors.New("question is too long")
+
+// maxQuestionLen matches the GraphQL layer: a question is a sentence or two, and the
+// limit keeps one request from filling a free-tier model quota with prompt.
+const maxQuestionLen = 500
+
 // Store supplies the graph slice a question needs.
 type Store interface {
 	AssistantContext(ctx context.Context, userID string) (models.AskContext, error)
@@ -75,6 +82,9 @@ func (s *Service) Enabled() bool { return s.client != nil }
 func (s *Service) Ask(ctx context.Context, userID, question string) (models.AskResponse, error) {
 	if s.client == nil {
 		return models.AskResponse{}, ErrDisabled
+	}
+	if len(question) > maxQuestionLen {
+		return models.AskResponse{}, ErrQuestionTooLong
 	}
 	graphContext, err := s.store.AssistantContext(ctx, userID)
 	if err != nil {

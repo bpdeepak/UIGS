@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/uigs/pkg/models"
@@ -158,5 +159,17 @@ func TestFingerprint_TracksTheGraph(t *testing.T) {
 	same, _ := fingerprint("why?", graphContext())
 	if same != before {
 		t.Error("the same question on the same graph must hit the cache")
+	}
+}
+
+func TestAsk_RefusesAnOversizedQuestion(t *testing.T) {
+	client := &fakeClient{}
+	service := New(&fakeStore{context: graphContext()}, client, nil, nil, Config{}, quiet())
+	long := strings.Repeat("why? ", maxQuestionLen)
+	if _, err := service.Ask(context.Background(), "u1", long); !errors.Is(err, ErrQuestionTooLong) {
+		t.Errorf("error = %v, want ErrQuestionTooLong", err)
+	}
+	if client.calls != 0 {
+		t.Error("an oversized question must not reach the model")
 	}
 }

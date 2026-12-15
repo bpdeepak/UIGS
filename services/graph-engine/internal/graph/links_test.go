@@ -1,7 +1,9 @@
 package graph
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/uigs/pkg/models"
 )
@@ -118,5 +120,26 @@ func TestSuggestions(t *testing.T) {
 	}
 	if limited := Suggestions(scores, candidates, 0.6, 1); len(limited) != 1 || limited[0].PairID != "p2" {
 		t.Errorf("limit = %+v, want only the best pair", limited)
+	}
+}
+
+func TestCandidates_BoundsThePairwiseLoop(t *testing.T) {
+	// Every credential shares the same email, so without the cap this would be
+	// 5000 credentials and 12.5 million pairs.
+	var creds []LinkableCredential
+	for i := 0; i < 5000; i++ {
+		creds = append(creds, credential(fmt.Sprintf("c%04d", i), map[string]string{"email": "same@example.com"}))
+	}
+	start := time.Now()
+	got := Candidates(creds, nil, 10)
+	if len(got) != 10 {
+		t.Errorf("candidates = %d, want the cap of 10", len(got))
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("took %v; the pairwise loop is not bounded", elapsed)
+	}
+	// The cap is on credentials, so at most C(64,2) pairs are ever considered.
+	if max := MaxCandidateCredentials * (MaxCandidateCredentials - 1) / 2; len(Candidates(creds, nil, 0)) > max {
+		t.Errorf("more than %d pairs were built", max)
 	}
 }

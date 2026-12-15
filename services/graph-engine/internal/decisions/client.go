@@ -87,6 +87,8 @@ func (c *Client) post(ctx context.Context, path string, payload any) error {
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusCreated:
+		// Drain the body so the connection can be reused for the next call.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
 		return nil
 	case http.StatusConflict:
 		return ErrAlreadyDecided

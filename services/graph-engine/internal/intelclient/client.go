@@ -27,6 +27,11 @@ var ErrAssistantDisabled = errors.New("assistant is disabled")
 
 var errUnexpectedStatus = errors.New("unexpected response from intelligence")
 
+// maxResponseBody bounds what a broken or hostile service can make us buffer. A
+// scored batch is a few hundred pairs; a megabyte is far more than that and small
+// enough that a runaway response cannot exhaust a 512 MB instance.
+const maxResponseBody = 1 << 20
+
 // ScoreResult is the scorer's answer for a batch of pairs.
 type ScoreResult struct {
 	Model     string             `json:"model"`
@@ -101,7 +106,14 @@ func (c *Client) post(ctx context.Context, path string, payload, out any) error 
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("%w: %d %s", errUnexpectedStatus, resp.StatusCode, msg)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+	if err != nil {
+		return fmt.Errorf("reading %s response: %w", path, err)
+	}
+	if len(raw) > maxResponseBody {
+		return fmt.Errorf("%w: response larger than %d bytes", errUnexpectedStatus, maxResponseBody)
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("decoding %s response: %w", path, err)
 	}
 	return nil

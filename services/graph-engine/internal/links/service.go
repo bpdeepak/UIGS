@@ -42,6 +42,11 @@ type Cache interface {
 	Invalidate(ctx context.Context, userID string)
 }
 
+// maxStoredSuggestions caps the list that is cached and written to the graph. The
+// dashboard shows a handful; keeping a bounded list keeps the Redis value and the
+// Neo4j write small whatever the graph looks like.
+const maxStoredSuggestions = 50
+
 // Config tunes how suggestions are produced.
 type Config struct {
 	// Threshold is the score a pair needs to be suggested (the scorer's default is 0.6).
@@ -114,7 +119,7 @@ func (s *Service) Suggest(ctx context.Context, userID string, limit int) ([]grap
 		return nil, nil
 	}
 
-	suggestions := graph.Suggestions(result.Scores, candidates, s.cfg.Threshold, 0)
+	suggestions := graph.Suggestions(result.Scores, candidates, s.cfg.Threshold, maxStoredSuggestions)
 	s.save(ctx, userID, suggestions)
 	// The graph shows the same suggestions the panel does; failing to write them is
 	// not worth failing the query over.

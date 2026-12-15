@@ -3,8 +3,10 @@ package links
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -226,5 +228,100 @@ func TestConfirm_MapsTheOutcomes(t *testing.T) {
 				t.Error("an unrecorded answer must not be reported as saved")
 			}
 		})
+	}
+}
+
+func TestSuggest_StoresABoundedList(t *testing.T) {
+	// A scorer that says yes to everything must not put an unbounded list in Redis
+	// or in the graph.
+	scores := make([]models.LinkScore, 0, 80)
+	var creds []graph.LinkableCredential
+	for i := 0; i < 12; i++ {
+		creds = append(creds, graph.LinkableCredential{ID: fmt.Sprintf("c%02d", i), Attributes: map[string]string{"email": "same@example.com"}})
+	}
+	for i := 0; i < 80; i++ {
+		scores = append(scores, models.LinkScore{PairID: fmt.Sprintf("p%02d", i), Score: 0.9})
+	}
+	store := &fakeStore{creds: creds}
+	cache := &fakeCache{}
+	service := New(store, &fakeScorer{result: intelclient.ScoreResult{Scores: scores}}, nil, cache, Config{Threshold: 0.6}, quietLogger())
+
+	got, err := service.Suggest(context.Background(), "u1", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.saved) > maxStoredSuggestions {
+		t.Errorf("stored %d suggestions, want at most %d", len(store.saved), maxStoredSuggestions)
+	}
+	if len(cache.saved) > maxStoredSuggestions {
+		t.Errorf("cached %d suggestions, want at most %d", len(cache.saved), maxStoredSuggestions)
+	}
+	if len(got) > maxStoredSuggestions {
+		t.Errorf("returned %d suggestions, want at most %d", len(got), maxStoredSuggestions)
+	}
+}
+
+// answeringLabels mimics the primary key on (user_id, source_id, target_id): exactly
+// one of several concurrent answers can be recorded.
+type answeringLabels struct {
+	mu       sync.Mutex
+	recorded map[string]bool
+}
+
+func (a *answeringLabels) RecordLink(_ context.Context, _ string, d models.LinkDecision) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key := d.SourceID + "|" + d.TargetID
+	if a.recorded[key] {
+		return decisions.ErrAlreadyDecided
+	}
+	a.recorded[key] = true
+	return nil
+}
+
+func TestDecide_OnlyOneAnswerWinsUnderConcurrency(t *testing.T) {
+	labels := &answeringLabels{recorded: map[string]bool{}}
+	service := New(&fakeStore{ref: graph.LinkRef{SourceID: "c1", TargetID: "c2"}}, &fakeScorer{}, labels, nil, Config{}, quietLogger())
+
+	const attempts = 8
+	var wg sync.WaitGroup
+	results := make([]bool, attempts)
+	errs := make([]error, attempts)
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				results[i], errs[i] = service.Confirm(context.Background(), "u1", "c1", "c2")
+			} else {
+				results[i], errs[i] = service.Reject(context.Background(), "u1", "c1", "c2")
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	wins := 0
+	for i := range results {
+		if results[i] {
+			wins++
+			continue
+		}
+		if !errors.Is(errs[i], graph.ErrLinkAlreadyDecided) {
+			t.Errorf("attempt %d: error = %v, want ErrLinkAlreadyDecided", i, errs[i])
+		}
+	}
+	if wins != 1 {
+		t.Errorf("%d answers were accepted, want exactly 1", wins)
+	}
+}
+
+func TestSuggest_ReturnsNothingWhenTheCallerCancels(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	store := &fakeStore{creds: sharedCredentials()}
+	service := New(store, &fakeScorer{err: context.Canceled}, nil, nil, Config{Threshold: 0.6}, quietLogger())
+	got, err := service.Suggest(ctx, "u1", 10)
+	if err != nil || len(got) != 0 {
+		t.Errorf("got %+v, err %v; a cancelled request must read as an empty list", got, err)
 	}
 }

@@ -48,6 +48,11 @@ type LinkCandidate struct {
 	Shared int
 }
 
+// MaxCandidateCredentials bounds the pairwise loop: 64 credentials is at most 2016
+// comparisons, which keeps a pathological graph from turning one query into
+// millions of them. Credentials beyond the cap wait for a later pass.
+const MaxCandidateCredentials = 64
+
 // LinkRef names a pair after both credentials were checked to belong to the caller.
 type LinkRef struct {
 	SourceID string
@@ -63,6 +68,9 @@ func Candidates(creds []LinkableCredential, decided map[string]bool, limit int) 
 	sorted := make([]LinkableCredential, len(creds))
 	copy(sorted, creds)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+	if len(sorted) > MaxCandidateCredentials {
+		sorted = sorted[:MaxCandidateCredentials]
+	}
 
 	values := make([]map[string]bool, len(sorted))
 	for i, cred := range sorted {
