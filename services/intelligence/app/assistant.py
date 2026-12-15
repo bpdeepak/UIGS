@@ -36,6 +36,20 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:ge
 # keep the request (and a free-tier quota) alive.
 MAX_STEPS = 3
 
+# MAX_OUTPUT_TOKENS is generous on purpose. A JSON answer with one proposal runs to a
+# few hundred tokens, and a reply cut off mid-object cannot be parsed at all: a tight
+# budget turns a small model's long-winded answer into an unreadable one.
+MAX_OUTPUT_TOKENS = 1200
+
+# REPAIR_PROMPT is the one correction a model gets when its reply is not the object the
+# instructions asked for. Small free models stop mid-object or wrap it in a fence; one
+# explicit correction fixes that far more often than retrying the same request does.
+REPAIR_PROMPT = (
+    "That reply could not be read. Answer with one JSON object only, no prose and no code "
+    'fence: either {"tool": "<name>", "argument": "<text>"} or '
+    '{"answer": "<two or three sentences>", "proposals": []}.'
+)
+
 # MAX_CONTEXT_CHARS bounds the prompt. The caller sends one value per attribute, but a
 # large graph must not turn one question into a huge token bill.
 MAX_CONTEXT_CHARS = 4000
@@ -104,7 +118,7 @@ class GroqProvider:
         payload = {
             "model": self.model,
             "temperature": 0.1,
-            "max_tokens": 400,
+            "max_tokens": MAX_OUTPUT_TOKENS,
             "messages": [{"role": "system", "content": system}, *messages],
         }
         try:
@@ -138,7 +152,7 @@ class GeminiProvider:
         for message in messages:
             role = "model" if message["role"] == "assistant" else "user"
             contents.append({"role": role, "parts": [{"text": message["content"]}]})
-        payload = {"contents": contents, "generationConfig": {"temperature": 0.1, "maxOutputTokens": 400}}
+        payload = {"contents": contents, "generationConfig": {"temperature": 0.1, "maxOutputTokens": MAX_OUTPUT_TOKENS}}
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 resp = await client.post(
@@ -217,13 +231,24 @@ class Assistant:
         self, provider: Provider, messages: list[dict[str, str]], hidden: Pseudonymizer, context: GraphContext
     ) -> AskResponse:
         context_tools = _Toolbox(messages[0]["content"])
+        repaired = False
         for _ in range(MAX_STEPS):
             reply = await provider.complete(SYSTEM_PROMPT, messages)
             messages.append({"role": "assistant", "content": reply})
             parsed = _parse_reply(reply)
-            if parsed is None:
-                # Not JSON: a plain prose answer is still useful, so keep it.
-                return AskResponse(answer=hidden.restore(reply.strip()), provider=provider.name)
+            if parsed is None or not _usable(parsed):
+                if not repaired:
+                    messages.append({"role": "user", "content": REPAIR_PROMPT})
+                    repaired = True
+                    continue
+                # Raw JSON is never an answer: a half-written object shown as prose is
+                # worse than saying the model did not produce one.
+                text = reply.strip()
+                if parsed is None and text and not _looks_like_json(reply):
+                    return AskResponse(answer=hidden.restore(text), provider=provider.name)
+                raise ProviderError(
+                    f"{provider.name} returned no usable answer: {_short(reply)}", KIND_EMPTY
+                )
             if "tool" in parsed:
                 result = context_tools.call(str(parsed.get("tool", "")), str(parsed.get("argument", "")))
                 messages.append({"role": "user", "content": f"Tool result:\n{result}"})
@@ -289,15 +314,48 @@ def _grep(text: str, needle: str) -> str:
 
 
 def _parse_reply(reply: str) -> dict | None:
-    """Pull the JSON object out of a reply, tolerating a fenced code block around it."""
-    match = re.search(r"\{.*\}", reply, re.DOTALL)
-    if not match:
+    """Pull the JSON object out of a reply, tolerating a code fence and trailing prose.
+
+    The first complete object is decoded, so an answer followed by commentary still
+    reads, and a reply cut off mid-object is refused instead of half-parsed.
+    """
+    text = _strip_fence(reply)
+    start = text.find("{")
+    if start < 0:
         return None
     try:
-        parsed = json.loads(match.group(0))
+        parsed, _ = json.JSONDecoder().raw_decode(text[start:])
     except json.JSONDecodeError:
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def _strip_fence(reply: str) -> str:
+    """Drop a ```json wrapper if the model added one."""
+    text = reply.strip()
+    fence = re.match(r"^```[A-Za-z]*\s*(.*?)(?:```)?$", text, re.DOTALL)
+    return fence.group(1).strip() if fence else text
+
+
+def _looks_like_json(reply: str) -> bool:
+    """True when the reply was meant to be JSON, so prose handling must not apply."""
+    text = _strip_fence(reply)
+    return text.startswith("{") or text.startswith("[")
+
+
+def _usable(parsed: dict) -> bool:
+    """A parsed object is usable if it asks for a tool, answers, or proposes something."""
+    if str(parsed.get("tool", "")).strip():
+        return True
+    if str(parsed.get("answer", "")).strip():
+        return True
+    proposals = parsed.get("proposals")
+    return isinstance(proposals, list) and bool(proposals)
+
+
+def _short(text: str, limit: int = 200) -> str:
+    """The reply's own words, one line, for the log."""
+    return " ".join(text.split())[:limit]
 
 
 def _proposals(raw: object, hidden: Pseudonymizer, context: GraphContext) -> list[Proposal]:

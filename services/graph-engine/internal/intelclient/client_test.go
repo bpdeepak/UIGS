@@ -115,6 +115,19 @@ func TestAsk_AProviderRefusalIsNotDisabled(t *testing.T) {
 	}
 }
 
+func TestAsk_AnUnreadableAnswerIsNotAProviderFault(t *testing.T) {
+	srv, _, _ := intelligenceStub(t, http.StatusServiceUnavailable, map[string]string{
+		"detail": "assistant_unparseable", "message": "the assistant could not produce a usable answer",
+	})
+	_, err := newClient(t, srv.URL, secret).Ask(context.Background(), models.AskRequest{Question: "why?"})
+	if !errors.Is(err, ErrAssistantUnusable) {
+		t.Fatalf("error = %v, want %v", err, ErrAssistantUnusable)
+	}
+	if errors.Is(err, ErrAssistantUnavailable) || errors.Is(err, ErrAssistantDisabled) {
+		t.Errorf("an unreadable answer must not read as a key problem")
+	}
+}
+
 func TestAsk_ReturnsTheAnswer(t *testing.T) {
 	srv, got, _ := intelligenceStub(t, http.StatusOK, models.AskResponse{
 		Answer: "Keep the newer date.", Provider: "groq",

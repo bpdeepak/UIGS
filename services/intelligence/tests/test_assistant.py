@@ -149,3 +149,35 @@ def test_a_proposal_for_an_unknown_conflict_is_dropped():
         ]
     )
     assert ask(Assistant(providers=[provider])).proposals == []
+
+
+def test_a_fenced_reply_is_read():
+    provider = ScriptedProvider(['```json\n{"answer": "Two credentials state <EMAIL_1>."}\n```'])
+    assert ask(Assistant(providers=[provider])).answer == "Two credentials state deepak@example.com."
+
+
+def test_a_truncated_reply_is_repaired_once():
+    provider = ScriptedProvider(['{"answer": "cut off mid', '{"answer": "repaired answer"}'])
+    answer = ask(Assistant(providers=[provider]))
+    assert answer.answer == "repaired answer"
+    assert provider.calls == 2
+
+
+def test_a_reply_that_never_parses_is_a_clear_failure():
+    provider = ScriptedProvider(['{"answer": "still cut off'])
+    with pytest.raises(ProviderError) as raised:
+        ask(Assistant(providers=[provider]))
+    assert raised.value.kind == "empty"
+
+
+def test_raw_json_is_never_returned_as_the_answer():
+    provider = ScriptedProvider(['{"answer": "unterminated'])
+    with pytest.raises(ProviderError):
+        ask(Assistant(providers=[provider]))
+
+
+def test_an_empty_answer_is_a_clear_failure():
+    provider = ScriptedProvider([json.dumps({"answer": "  ", "proposals": []})])
+    with pytest.raises(ProviderError) as raised:
+        ask(Assistant(providers=[provider]))
+    assert raised.value.kind == "empty"

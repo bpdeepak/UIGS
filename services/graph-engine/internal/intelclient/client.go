@@ -31,6 +31,11 @@ var ErrAssistantDisabled = errors.New("assistant is disabled")
 // the dashboard as "busy".
 var ErrAssistantUnavailable = errors.New("assistant provider refused the request")
 
+// ErrAssistantUnusable means the provider answered but nothing in the reply could be
+// read as an answer. Asking again often works, so it is reported on its own rather
+// than as a broken deployment.
+var ErrAssistantUnusable = errors.New("assistant returned no usable answer")
+
 // ErrRejected means the intelligence service refused the request itself: a wrong
 // secret, a body it will not parse, a contract the two services no longer share. It
 // does not fix itself the way a timeout does, so callers surface it instead of
@@ -116,6 +121,9 @@ func (c *Client) post(ctx context.Context, path string, payload, out any) error 
 		// The service uses 503 for both "no key configured" and "the provider
 		// refused", and the two need different fixes. The body says which.
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if bytes.Contains(msg, []byte("assistant_unparseable")) {
+			return fmt.Errorf("%w: %s", ErrAssistantUnusable, msg)
+		}
 		if bytes.Contains(msg, []byte("assistant_provider_error")) {
 			return fmt.Errorf("%w: %s", ErrAssistantUnavailable, msg)
 		}

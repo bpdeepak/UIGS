@@ -31,6 +31,8 @@ export function assistantError(error: unknown): { message: string; temporary: bo
       return { message: 'The assistant is not configured on this deployment. Everything else on this page works.', temporary: false };
     case 'ASSISTANT_QUOTA':
       return { message: 'Today’s question budget is spent. It resets tomorrow.', temporary: false };
+    case 'ASSISTANT_UNPARSEABLE':
+      return { message: 'The assistant could not produce a usable answer. Asking again, or asking something narrower, usually works.', temporary: true };
     case 'ASSISTANT_UNAVAILABLE':
       return { message: 'The assistant\u2019s model refused the request, which is a key or model problem on the server. Everything else on this page works.', temporary: false };
     case 'ASSISTANT_BUSY':

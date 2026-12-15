@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app import security
-from app.assistant import KIND_QUOTA, Assistant, ProviderError, build_providers
+from app.assistant import KIND_EMPTY, KIND_QUOTA, Assistant, ProviderError, build_providers
 from app.config import Settings, load_settings
 from app.links import LinkService
 from app.model import LinkModel
@@ -32,6 +32,11 @@ BUSY_ANSWER = "The assistant is busy right now. Try again in a minute."
 # means a wrong key, a retired model name or a malformed call. Retrying will not
 # fix it, so it must not come back as "busy".
 PROVIDER_ANSWER = "The assistant's model refused the request. Check the provider key and model name."
+
+# UNPARSEABLE_ANSWER is the third failure: the provider answered, but nothing in the
+# reply could be read as an answer. Retrying the same question often works, so it is
+# reported separately from a refused key and from a spent budget.
+UNPARSEABLE_ANSWER = "The assistant could not produce a usable answer."
 
 # MAX_BODY_BYTES matches pkg/auth's maxServiceBody. The body is refused before it is
 # read, so an unauthenticated caller cannot make a 512 MB instance buffer for them.
@@ -107,6 +112,10 @@ def create_app(
             if err.kind == KIND_QUOTA:
                 # 429 with a retry hint is a state the dashboard knows how to show.
                 return JSONResponse(status_code=429, content={"detail": "assistant_busy", "message": BUSY_ANSWER})
+            if err.kind == KIND_EMPTY:
+                return JSONResponse(
+                    status_code=503, content={"detail": "assistant_unparseable", "message": UNPARSEABLE_ANSWER}
+                )
             return JSONResponse(
                 status_code=503, content={"detail": "assistant_provider_error", "message": PROVIDER_ANSWER}
             )
