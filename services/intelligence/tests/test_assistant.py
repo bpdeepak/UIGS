@@ -34,7 +34,14 @@ class BrokenProvider:
 CONTEXT = GraphContext(
     attributes={"email": "deepak@example.com", "name": "B P Deepak"},
     conflicts=[
-        ConflictView(conflict_id="c1", attribute="dateOfBirth", claim_a_value="2004-12-26", claim_b_value="2004-12-25")
+        ConflictView(
+            conflict_id="c1",
+            attribute="dateOfBirth",
+            claim_a_id="claim-26",
+            claim_a_value="2004-12-26",
+            claim_b_id="claim-25",
+            claim_b_value="2004-12-25",
+        )
     ],
     credentials=["cred-1", "cred-2"],
 )
@@ -63,14 +70,14 @@ def test_proposals_are_returned_but_never_applied():
             json.dumps(
                 {
                     "answer": "Keep the newer one.",
-                    "proposals": [{"kind": "resolve_conflict", "conflict_id": "c1", "preferred_claim_id": "claim-b"}],
+                    "proposals": [{"kind": "resolve_conflict", "conflict_id": "c1", "preferred_claim_id": "claim-26"}],
                 }
             )
         ]
     )
     answer = ask(Assistant(providers=[provider]))
     assert [p.kind for p in answer.proposals] == ["resolve_conflict"]
-    assert answer.proposals[0].preferred_claim_id == "claim-b"
+    assert answer.proposals[0].preferred_claim_id == "claim-26"
 
 
 def test_an_unknown_proposal_is_dropped():
@@ -114,3 +121,31 @@ def test_a_huge_context_is_truncated_before_it_reaches_a_model():
     text = _render_context(big, Pseudonymizer())
     # Pseudonymisation keeps values short; the cap is the backstop for a large graph.
     assert len(text) <= MAX_CONTEXT_CHARS + len("\n(context truncated)")
+
+def test_a_proposal_naming_a_claim_outside_the_context_is_dropped():
+    # The mutation would reject this id, so offering it would only waste a click.
+    provider = ScriptedProvider(
+        [
+            json.dumps(
+                {
+                    "answer": "Keep the 26th.",
+                    "proposals": [{"kind": "resolve_conflict", "conflict_id": "c1", "preferred_claim_id": "invented"}],
+                }
+            )
+        ]
+    )
+    assert ask(Assistant(providers=[provider])).proposals == []
+
+
+def test_a_proposal_for_an_unknown_conflict_is_dropped():
+    provider = ScriptedProvider(
+        [
+            json.dumps(
+                {
+                    "answer": "ok",
+                    "proposals": [{"kind": "resolve_conflict", "conflict_id": "nope", "preferred_claim_id": "claim-26"}],
+                }
+            )
+        ]
+    )
+    assert ask(Assistant(providers=[provider])).proposals == []

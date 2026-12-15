@@ -53,11 +53,13 @@ You have three read-only tools. To use one, reply with JSON only:
 When you can answer, reply with JSON only:
   {"answer": "<two or three sentences>",
    "proposals": [{"kind": "resolve_conflict", "conflict_id": "<id>",
-                  "preferred_claim_id": "<claim id>", "note": "<why>"}]}
+                  "preferred_claim_id": "<one of the claim ids shown for that conflict>",
+                  "note": "<why>"}]}
 
-Proposals are suggestions for the user to approve; you never apply them. Leave
-proposals empty when the question needs no change. Never invent a value, a
-credential or a conflict that is not in the context."""
+Proposals are suggestions for the user to approve; you never apply them. A
+proposal must name a claim id that appears in the context: anything else is
+discarded. Leave proposals empty when the question needs no change. Never invent a
+value, a credential or a conflict that is not in the context."""
 
 
 class ProviderError(Exception):
@@ -88,8 +90,11 @@ class GroqProvider:
             "max_tokens": 400,
             "messages": [{"role": "system", "content": system}, *messages],
         }
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(GROQ_URL, json=payload, headers={"Authorization": f"Bearer {self.api_key}"})
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(GROQ_URL, json=payload, headers={"Authorization": f"Bearer {self.api_key}"})
+        except httpx.HTTPError as err:
+            raise ProviderError(f"groq unreachable: {type(err).__name__}") from err
         if resp.status_code == 429:
             raise ProviderError("quota")
         if resp.status_code >= 400:
@@ -113,10 +118,13 @@ class GeminiProvider:
             role = "model" if message["role"] == "assistant" else "user"
             contents.append({"role": role, "parts": [{"text": message["content"]}]})
         payload = {"contents": contents, "generationConfig": {"temperature": 0.1, "maxOutputTokens": 400}}
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(
-                GEMINI_URL.format(model=self.model), json=payload, headers={"x-goog-api-key": self.api_key}
-            )
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(
+                    GEMINI_URL.format(model=self.model), json=payload, headers={"x-goog-api-key": self.api_key}
+                )
+        except httpx.HTTPError as err:
+            raise ProviderError(f"gemini unreachable: {type(err).__name__}") from err
         if resp.status_code == 429:
             raise ProviderError("quota")
         if resp.status_code >= 400:
@@ -156,17 +164,23 @@ class Assistant:
         if not self.providers:
             raise ProviderError("no provider configured")
         hidden = Pseudonymizer()
-        messages = [{"role": "user", "content": _render_context(context, hidden) + "\n\nQuestion: " + question}]
+        # The question is pseudonymised too: people type their own email into it.
+        asked = hidden.hide("question", question)
+        messages = [{"role": "user", "content": _render_context(context, hidden) + "\n\nQuestion: " + asked}]
         last_error: ProviderError | None = None
         for provider in self.providers:
             try:
-                return await self._run(provider, messages, hidden)
+                # Each provider starts from the original messages: a provider that
+                # failed half way must not leave its partial conversation behind.
+                return await self._run(provider, list(messages), hidden, context)
             except ProviderError as err:
                 logger.warning("assistant provider failed", extra={"provider": provider.name, "reason": str(err)})
                 last_error = err
         raise last_error or ProviderError("no provider answered")
 
-    async def _run(self, provider: Provider, messages: list[dict[str, str]], hidden: Pseudonymizer) -> AskResponse:
+    async def _run(
+        self, provider: Provider, messages: list[dict[str, str]], hidden: Pseudonymizer, context: GraphContext
+    ) -> AskResponse:
         context_tools = _Toolbox(messages[0]["content"])
         for _ in range(MAX_STEPS):
             reply = await provider.complete(SYSTEM_PROMPT, messages)
@@ -182,7 +196,7 @@ class Assistant:
             return AskResponse(
                 answer=hidden.restore(str(parsed.get("answer", "")).strip()),
                 provider=provider.name,
-                proposals=_proposals(parsed.get("proposals"), hidden),
+                proposals=_proposals(parsed.get("proposals"), hidden, context),
             )
         return AskResponse(answer="I could not finish that within the steps I am allowed.", provider=provider.name)
 
@@ -206,13 +220,15 @@ class _Toolbox:
 def _render_context(context: GraphContext, hidden: Pseudonymizer) -> str:
     lines = ["Graph context:"]
     for attribute, value in sorted(context.attributes.items()):
-        lines.append(f"- {attribute}: {hidden.hide(attribute, str(value))}")
+        lines.append(f"- {_plain(attribute)}: {hidden.hide(attribute, str(value))}")
     if context.conflicts:
         lines.append("Conflicts:")
         for conflict in context.conflicts:
             lines.append(
-                f"- {conflict.conflict_id} ({conflict.attribute}): "
+                f"- {_plain(conflict.conflict_id)} ({_plain(conflict.attribute)}): "
+                f"{_plain(conflict.claim_a_id)}="
                 f"{hidden.hide(conflict.attribute, conflict.claim_a_value)} vs "
+                f"{_plain(conflict.claim_b_id)}="
                 f"{hidden.hide(conflict.attribute, conflict.claim_b_value)}"
             )
     if context.credentials:
@@ -221,6 +237,12 @@ def _render_context(context: GraphContext, hidden: Pseudonymizer) -> str:
     if len(text) > MAX_CONTEXT_CHARS:
         text = text[:MAX_CONTEXT_CHARS] + "\n(context truncated)"
     return text
+
+
+def _plain(value: str) -> str:
+    """Attribute names and ids come from the graph, so they are stripped of anything
+    that could restructure the prompt around them."""
+    return re.sub(r"[^\w.\-:@]", "", str(value))[:120]
 
 
 def _grep(text: str, needle: str) -> str:
@@ -243,10 +265,18 @@ def _parse_reply(reply: str) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _proposals(raw: object, hidden: Pseudonymizer) -> list[Proposal]:
-    """Keep only well-formed proposals; a model cannot smuggle in an unknown change."""
+def _proposals(raw: object, hidden: Pseudonymizer, context: GraphContext) -> list[Proposal]:
+    """Keep only well-formed proposals that name a claim the context actually has.
+
+    A model that invents a claim id would produce a proposal the mutation always
+    rejects, so it is dropped here rather than offered to the user.
+    """
     if not isinstance(raw, list):
         return []
+    claims = {
+        conflict.conflict_id: {conflict.claim_a_id, conflict.claim_b_id} - {""}
+        for conflict in context.conflicts
+    }
     out: list[Proposal] = []
     for item in raw[:3]:
         if not isinstance(item, dict) or item.get("kind") != "resolve_conflict":
@@ -254,6 +284,9 @@ def _proposals(raw: object, hidden: Pseudonymizer) -> list[Proposal]:
         conflict_id = str(item.get("conflict_id", "")).strip()
         preferred = str(item.get("preferred_claim_id", "")).strip()
         if not conflict_id or not preferred:
+            continue
+        if preferred not in claims.get(conflict_id, set()):
+            logger.info("dropping a proposal that names a claim outside the context")
             continue
         out.append(
             Proposal(

@@ -21,6 +21,62 @@ paths:
     post:
       summary: Score Links
       operationId: score_links_v1_links_score_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $defs:
+                Pair:
+                  properties:
+                    pair_id:
+                      type: string
+                      title: Pair Id
+                    left:
+                      $ref: '#/components/schemas/Side'
+                    right:
+                      $ref: '#/components/schemas/Side'
+                  type: object
+                  required:
+                  - pair_id
+                  - left
+                  - right
+                  title: Pair
+                  description: Two credentials to compare, identified by the caller's own pair id.
+                Side:
+                  properties:
+                    attributes:
+                      additionalProperties:
+                        type: string
+                      type: object
+                      maxProperties: 200
+                      title: Attributes
+                    issuer:
+                      type: string
+                      maxLength: 512
+                      title: Issuer
+                      default: ''
+                    issuance_date:
+                      type: string
+                      maxLength: 64
+                      title: Issuance Date
+                      default: ''
+                  type: object
+                  title: Side
+                  description: 'One credential''s view of a person: its claims plus where it came from.'
+              properties:
+                pairs:
+                  items:
+                    $ref: '#/components/schemas/Pair'
+                  type: array
+                  title: Pairs
+                threshold:
+                  anyOf:
+                  - type: number
+                  - type: 'null'
+                  title: Threshold
+              type: object
+              title: ScoreRequest
+        required: true
       responses:
         '200':
           description: Successful Response
@@ -32,6 +88,87 @@ paths:
     post:
       summary: Ask
       operationId: ask_v1_assistant_ask_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $defs:
+                ConflictView:
+                  properties:
+                    conflict_id:
+                      type: string
+                      title: Conflict Id
+                    attribute:
+                      type: string
+                      title: Attribute
+                    claim_a_id:
+                      type: string
+                      title: Claim A Id
+                      default: ''
+                    claim_a_value:
+                      type: string
+                      title: Claim A Value
+                    claim_b_id:
+                      type: string
+                      title: Claim B Id
+                      default: ''
+                    claim_b_value:
+                      type: string
+                      title: Claim B Value
+                  type: object
+                  required:
+                  - conflict_id
+                  - attribute
+                  - claim_a_value
+                  - claim_b_value
+                  title: ConflictView
+                  description: 'One unresolved conflict, as the assistant needs to see it.
+
+
+                    The claim ids travel with the values: a proposal has to name a claim that exists,
+
+                    and the model cannot invent one it was never shown.'
+                GraphContext:
+                  properties:
+                    attributes:
+                      additionalProperties:
+                        type: string
+                      type: object
+                      title: Attributes
+                    conflicts:
+                      items:
+                        $ref: '#/components/schemas/ConflictView'
+                      type: array
+                      title: Conflicts
+                    credentials:
+                      items:
+                        type: string
+                      type: array
+                      title: Credentials
+                  type: object
+                  title: GraphContext
+                  description: 'The graph slice that travels with an assistant question.
+
+
+                    The assistant holds no database connection, so the caller sends what the
+
+                    question needs: pseudonymised attribute values, the conflicts and the
+
+                    credentials that support them.'
+              properties:
+                question:
+                  type: string
+                  maxLength: 500
+                  minLength: 1
+                  title: Question
+                context:
+                  $ref: '#/components/schemas/GraphContext'
+              type: object
+              required:
+              - question
+              - context
+              title: AskRequest
+        required: true
       responses:
         '200':
           description: Successful Response

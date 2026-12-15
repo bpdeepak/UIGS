@@ -38,7 +38,7 @@ class LinkModel:
         """Return the probability that both credentials describe the same person."""
         values = features(left, right)
         if self._booster is None:
-            score, shares = baseline.score(left, right)
+            score, shares = baseline.score(left, right, values)
             return score, explain.from_baseline(values, shares)
         score, shap = self._predict(left, right)
         return score, explain.from_model(values, shap)

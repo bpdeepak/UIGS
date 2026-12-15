@@ -17,7 +17,7 @@ WEIGHTS: dict[str, float] = {"email": 0.9, "phone": 0.8, "address": 0.5, "dob": 
 _PARTIAL = {"address": 0.5}
 
 
-def score(left: Side, right: Side) -> tuple[float, dict[str, float]]:
+def score(left: Side, right: Side, values: dict[str, float] | None = None) -> tuple[float, dict[str, float]]:
     """Return the score and each family's share of it.
 
     The v1 formula is sum(weight * match) / sum(weight). The denominator is the
@@ -25,7 +25,8 @@ def score(left: Side, right: Side) -> tuple[float, dict[str, float]]:
     only an email in common would otherwise never pass a 0.6 threshold however
     well that email matches.
     """
-    got = features(left, right)
+    # values lets the caller extract the features once and reuse them.
+    got = values if values is not None else features(left, right)
     matches = {
         "email": got["email_match"],
         "phone": got["phone_match"],

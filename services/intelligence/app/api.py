@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from app import security
 from app.assistant import Assistant, ProviderError, build_providers
@@ -26,6 +27,10 @@ logger = logging.getLogger(__name__)
 # BUSY_ANSWER is what the dashboard shows when the model is rate limited; it is
 # a normal state on a free tier, not an error.
 BUSY_ANSWER = "The assistant is busy right now. Try again in a minute."
+
+# MAX_BODY_BYTES matches pkg/auth's maxServiceBody. The body is refused before it is
+# read, so an unauthenticated caller cannot make a 512 MB instance buffer for them.
+MAX_BODY_BYTES = 64 << 10
 
 
 def create_app(
@@ -42,8 +47,13 @@ def create_app(
     app.state.assistant = assistant or Assistant(providers=build_providers(resolved))
 
     async def signed_body(request: Request) -> bytes:
-        """Verify the service signature and hand the handler the exact bytes that were signed."""
+        """Verify the service signature over the exact bytes that were sent."""
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="payload_too_large")
         body = await request.body()
+        if len(body) > MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="payload_too_large")
         headers = security.SignedRequest(
             method=request.method,
             path=request.url.path,
@@ -70,19 +80,17 @@ def create_app(
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
 
-    @app.post("/v1/links/score", response_model=ScoreResponse)
+    @app.post("/v1/links/score", response_model=ScoreResponse, openapi_extra=_body_schema(ScoreRequest))
     async def score_links(body: bytes = Depends(signed_body)) -> ScoreResponse:
         request = parse(ScoreRequest, body)
         service: LinkService = app.state.links
         # threshold 0.0 is a real request, so test for None rather than truthiness.
         threshold = service.threshold if request.threshold is None else request.threshold
-        return ScoreResponse(
-            model=service.model_name,
-            threshold=threshold,
-            scores=service.score(request.pairs, threshold),
-        )
+        # Scoring is CPU work: keep it off the event loop that serves other requests.
+        scores = await run_in_threadpool(service.score, request.pairs, threshold)
+        return ScoreResponse(model=service.model_name, threshold=threshold, scores=scores)
 
-    @app.post("/v1/assistant/ask", response_model=AskResponse)
+    @app.post("/v1/assistant/ask", response_model=AskResponse, openapi_extra=_body_schema(AskRequest))
     async def ask(body: bytes = Depends(signed_body)) -> AskResponse | JSONResponse:
         if not app.state.assistant.enabled:
             raise HTTPException(status_code=503, detail="assistant_disabled")
@@ -95,6 +103,21 @@ def create_app(
             return JSONResponse(status_code=429, content={"detail": "assistant_busy", "message": BUSY_ANSWER})
 
     return app
+
+
+def _body_schema(model: type) -> dict:
+    """Document the request body that the handler parses itself.
+
+    The handler has to read the raw bytes to check the signature, so FastAPI cannot
+    infer the body from a parameter; the schema is attached explicitly instead, which
+    keeps the committed contract complete.
+    """
+    return {
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": model.model_json_schema(ref_template="#/components/schemas/{model}")}},
+        }
+    }
 
 
 def parse(model: type, body: bytes):

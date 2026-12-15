@@ -92,7 +92,7 @@ def test_the_assistant_answers_and_proposes(settings):
                 {
                     "answer": "<NAME_1> appears in two credentials.",
                     "proposals": [
-                        {"kind": "resolve_conflict", "conflict_id": "c1", "preferred_claim_id": "a", "note": "newer"}
+                        {"kind": "resolve_conflict", "conflict_id": "c1", "preferred_claim_id": "claim-a", "note": "newer"}
                     ],
                 }
             )
@@ -105,7 +105,14 @@ def test_the_assistant_answers_and_proposes(settings):
         "context": {
             "attributes": {"name": "B P Deepak"},
             "conflicts": [
-                {"conflict_id": "c1", "attribute": "name", "claim_a_value": "B P Deepak", "claim_b_value": "B Deepak"}
+                {
+                    "conflict_id": "c1",
+                    "attribute": "name",
+                    "claim_a_id": "claim-a",
+                    "claim_a_value": "B P Deepak",
+                    "claim_b_id": "claim-b",
+                    "claim_b_value": "B Deepak",
+                }
             ],
         },
     }
@@ -154,3 +161,22 @@ def test_a_threshold_of_zero_is_honoured(client, settings):
     response = post(client, "/v1/links/score", body, secret=settings.hmac_secret)
     assert response.status_code == 200
     assert response.json()["threshold"] == 0.0
+
+
+def test_a_body_over_the_cap_is_refused_before_it_is_read(client, settings):
+    # The cap has to hold for a caller that has not proved who it is: otherwise one
+    # request can make a 512 MB instance buffer whatever it is sent.
+    oversized = json.dumps({"pairs": [{"pair_id": "p" * (70 << 10)}]}).encode()
+    response = client.post(
+        "/v1/links/score",
+        content=oversized,
+        headers={"content-type": "application/json", "content-length": str(len(oversized))},
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "payload_too_large"
+
+
+def test_a_body_just_under_the_cap_still_reaches_the_signature_check(client, settings):
+    payload = {"pairs": [{"pair_id": "p" * 1000, **SCORE_BODY["pairs"][0]}]}
+    assert post(client, "/v1/links/score", payload, secret=settings.hmac_secret).status_code == 200
+    assert post(client, "/v1/links/score", payload).status_code == 401
