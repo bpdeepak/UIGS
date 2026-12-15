@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check, FileUp } from 'lucide-react';
 import clsx from 'clsx';
@@ -25,6 +25,11 @@ export function UploadView() {
   const [added, setAdded] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const refreshTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  // The graph is refetched a few times after an upload; nothing should fire once
+  // the page is gone.
+  useEffect(() => () => refreshTimers.current.forEach(clearTimeout), []);
 
   const open = async (file: File) => {
     setError(null);
@@ -47,7 +52,8 @@ export function UploadView() {
       setAdded((list) => [...list, `${draft.document.type} from ${draft.document.issuer}`]);
       setDraft(null);
       // The graph is updated from a queue, shortly after the upload is accepted.
-      for (const delay of [1000, 4000, 10000]) setTimeout(refetch, delay);
+      refreshTimers.current.forEach(clearTimeout);
+      refreshTimers.current = [1000, 4000, 10000].map((delay) => setTimeout(refetch, delay));
     } catch (err) {
       setError(messageOf(err));
     } finally {
@@ -98,7 +104,7 @@ export function UploadView() {
               <ul className="mt-2 space-y-1">
                 {added.map((name, i) => (
                   <li key={i} className="flex items-center gap-2 text-sm leading-5 text-ink-2">
-                    <Check aria-hidden size={16} strokeWidth={1.5} className="shrink-0 text-accent" />
+                    <Check aria-hidden size={16} strokeWidth={1.5} className="shrink-0 text-accent-ink" />
                     {name}
                   </li>
                 ))}
