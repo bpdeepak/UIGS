@@ -220,6 +220,66 @@ above 0.97 at the shipped threshold, with roughly one wrong suggestion every 30 
 screens. It beats the baseline on average precision on every shape, but on complete
 documents the two are close, so the model earns its place without earning much.
 
+## The corroboration rule: two independent signals
+
+The prevalence numbers above left one decision open: the threshold is too eager when a
+pair's evidence is thin. His call was to require corroboration rather than move the
+number, so the rule is now a rule:
+
+**A pair is suggested only when at least two different signal families agree and the
+score clears the threshold. A pair that fails is held back entirely, not shown with a
+low score.**
+
+A family is one fact the two documents agree on, and one family counts once however
+many attributes it covers, because the same fact written twice is not corroboration:
+
+| Family | Agrees when | Why it is one family |
+|---|---|---|
+| name | name similarity >= 0.85 (near-identical spelling) | a full name, a `givenName`/`familyName` pair and an initial-and-surname variant are all the same fact |
+| contact | an email match or a phone match | both are how to reach someone; a document carrying both is one record of that, which is exactly the case where one wrong link would count twice |
+| birth | the date of birth matches | |
+| address | address token overlap >= 0.6 | |
+
+Deliberately not signals: `shared_issuer` and `issued_together` say where a document
+came from, not who it is about, and `attribute_overlap` is a summary of the other
+features, so counting it would count the same fact again. The rule lives in
+`app/corroboration.py`, and graph-engine now honours the scorer's `above_threshold`
+flag instead of re-applying the threshold, so a held-back pair cannot come back on the
+panel.
+
+### Before and after, sparse documents at a 5% base rate
+
+300 screens of 20 candidates, one true match each, scored by the model that ships:
+
+| | Score only | Score + corroboration |
+|---|---|---|
+| Precision at 0.6 | 0.563 | 1.000 |
+| Recall at 0.6 | 0.357 | 0.040 |
+| Screens with the match on top | 42.7% | 18.0% |
+| Suggestions shown (of 300 true matches) | 190 | 12 |
+| Wrong suggestions | 83 | 0 |
+| Screens left empty | 50.3% | 96.0% |
+| Screens with only a wrong suggestion | 14.0% | 0.0% |
+
+The rule does what it was asked to do: every wrong suggestion is gone. It also removes
+almost every right one, because a thin graph rarely carries two independent facts about
+the same person in common. Recall falls by 31.7 points, and 178 of the 190 suggestions
+disappear. The 18.0% "match on top" figure is not a ranking result: on a screen where
+everything was held back the top candidate is arbitrary.
+
+On the other two shapes the rule costs much less:
+
+| Shape | Precision before to after | Recall before to after | Screens empty before to after |
+|---|---|---|---|
+| dense | 0.974 to 0.993 | 0.990 to 0.917 | 0.7% to 8.3% |
+| noisy | 0.977 to 1.000 | 0.977 to 0.847 | 1.0% to 15.3% |
+
+So: on a graph whose documents carry most of a person's facts, the rule trades 7 points
+of recall for no wrong suggestions. On a graph of thin documents it leaves the panel
+nearly empty, which is the honest outcome of refusing to guess, but he should know that
+a sparse graph will show almost nothing. Whether a sparse graph should say "not enough
+evidence yet" rather than nothing at all is a product question and is not decided here.
+
 ## Open items
 
 1. **A model key for the assistant.** Set `GROQ_API_KEY` (or `GEMINI_API_KEY`) on the
@@ -235,9 +295,10 @@ documents the two are close, so the model earns its place without earning much.
    credentials that share a name and email, `make links` returns a suggestion,
    `confirmLink` writes `CONFIRMED_SAME`, and a replay rebuilds it is the next test
    worth writing.
-4. **A threshold for thin pairs.** The prevalence numbers above say the shipped 0.6 is
-   too eager when documents carry little. That is his call, not a silent change: the
-   measurement and the curve are in `training/prevalence.json`.
+4. **What a sparse graph shows.** The corroboration rule removes every wrong suggestion
+   on thin documents and 96% of the screens end up empty. Whether that should read as
+   "nothing to suggest" or "not enough evidence yet, add another credential" is a
+   product decision; the numbers are in `training/prevalence.json`.
 5. **Deploy.** `render.yaml` has the third service and the `INTELLIGENCE_URL` wiring;
    the first deploy needs his Render account, and the Blueprint will ask for
    `INTELLIGENCE_URL` (graph-engine) and the model keys.

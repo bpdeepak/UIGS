@@ -27,8 +27,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import baseline  # noqa: E402
-from app.features import FEATURE_NAMES, vector  # noqa: E402
+from app import baseline, corroboration  # noqa: E402
+from app.features import FEATURE_NAMES, features, vector  # noqa: E402
 from training.dataset import SHAPES, Shape, build_candidate_sets, build_pairs  # noqa: E402
 from training.train import average_precision, precision_at_threshold, recall_at_threshold  # noqa: E402
 
@@ -75,6 +75,29 @@ def false_positives_per_set(sets: list[list[float]], labels: list[list[int]], th
     return wrong / max(1, len(sets))
 
 
+def screens_with_a_suggestion(sets: list[list[float]], labels: list[list[int]], threshold: float) -> dict:
+    """How the panel behaves screen by screen: empty, right, or wrong.
+
+    After the corroboration rule a held-back pair scores 0.0, so a screen can end up
+    with nothing on it at all. That is the cost the aggregate numbers hide.
+    """
+    empty = right = wrong = 0
+    for scores, ys in zip(sets, labels):
+        fired = [(s, y) for s, y in zip(scores, ys) if s >= threshold]
+        if not fired:
+            empty += 1
+        elif any(y == 1 for _, y in fired):
+            right += 1
+        else:
+            wrong += 1
+    total = max(1, len(sets))
+    return {
+        "screens_empty": round(empty / total, 4),
+        "screens_with_the_match": round(right / total, 4),
+        "screens_wrong_only": round(wrong / total, 4),
+    }
+
+
 def flat(sets: list[list[float]], labels: list[list[int]]) -> tuple[list[float], list[int]]:
     return [s for row in sets for s in row], [y for row in labels for y in row]
 
@@ -89,11 +112,31 @@ def score_pairs(model, pairs: list[tuple]) -> list[float]:
     return [float(s) for s in model.predict(matrix)]
 
 
-def measure(name: str, sets: list[list[tuple]], model, threshold: float) -> dict:
+def apply_corroboration(pairs: list[tuple], scores: list[float], threshold: float) -> tuple[list[float], int]:
+    """Hold back pairs that clear the threshold on fewer than two independent signals.
+
+    A held-back pair scores 0.0, which is what the panel does with it: it is not shown
+    at all, so it neither counts as a suggestion nor takes a place above a real one.
+    """
+    held = 0
+    out = []
+    for (left, right, _), score in zip(pairs, scores):
+        if score >= threshold and not corroboration.corroborated(features(left, right)):
+            held += 1
+            out.append(0.0)
+            continue
+        out.append(score)
+    return out, held
+
+
+def measure(name: str, sets: list[list[tuple]], model, threshold: float, rule: bool = False) -> dict:
     # One predict for the whole shape, then cut it back into sets: scoring pair by
     # pair would spend the measurement's time in per-call overhead.
     pairs = [pair for one_set in sets for pair in one_set]
     scored = score_pairs(model, pairs)
+    held = 0
+    if rule:
+        scored, held = apply_corroboration(pairs, scored, threshold)
     rows, labels, at = [], [], 0
     for one_set in sets:
         rows.append(scored[at : at + len(one_set)])
@@ -112,6 +155,9 @@ def measure(name: str, sets: list[list[tuple]], model, threshold: float) -> dict
         "recall_at_threshold": round(recall_at_threshold(scores, flat_labels, threshold), 4),
         "top1_hit_rate": round(top1_hit_rate(rows, labels), 4),
         "false_positives_per_set": round(false_positives_per_set(rows, labels, threshold), 2),
+        "suggestions": sum(1 for s in scores if s >= threshold),
+        "held_back": held,
+        **screens_with_a_suggestion(rows, labels, threshold),
         "curve": pr_curve(scores, flat_labels),
     }
 
@@ -159,8 +205,13 @@ def main() -> int:
         sets = build_candidate_sets(
             args.sets, SEED, first_person_id=100_000, shape=shape, set_size=SET_SIZE, match_rate=MATCH_RATE
         )
-        report["rows"].append({"model": "xgboost", **measure(shape.name, sets, booster, args.threshold)})
-        report["rows"].append({"model": "baseline", **measure(shape.name, sets, None, args.threshold)})
+        for rule, suffix in ((False, ""), (True, " + corroboration")):
+            report["rows"].append(
+                {"model": "xgboost", **measure(shape.name + suffix, sets, booster, args.threshold, rule)}
+            )
+            report["rows"].append(
+                {"model": "baseline", **measure(shape.name + suffix, sets, None, args.threshold, rule)}
+            )
         report["rows"].append({"model": "xgboost", **balanced(shape.name, shape, booster, args.threshold)})
         report["rows"].append({"model": "baseline", **balanced(shape.name, shape, None, args.threshold)})
 
@@ -169,13 +220,17 @@ def main() -> int:
     out.write_text(json.dumps(report, indent=2) + "\n")
 
     print(f"threshold {args.threshold}, {args.sets} sets of {SET_SIZE} per shape, {MATCH_RATE:.0%} matches")
-    print(f"{'model':9s} {'dataset':22s} {'prev':>6s} {'AP':>6s} {'prec':>6s} {'rec':>6s} {'top1':>6s} {'FP/set':>6s}")
+    print(
+        f"{'model':9s} {'dataset':30s} {'prev':>6s} {'AP':>6s} {'prec':>6s} {'rec':>6s} "
+        f"{'top1':>6s} {'FP/set':>6s} {'shown':>6s} {'held':>5s}"
+    )
     for row in report["rows"]:
         print(
-            f"{row['model']:9s} {row['dataset']:22s} {row['prevalence']:6.3f} "
+            f"{row['model']:9s} {row['dataset']:30s} {row['prevalence']:6.3f} "
             f"{row['average_precision']:6.3f} {row['precision_at_threshold']:6.3f} "
             f"{row['recall_at_threshold']:6.3f} {row.get('top1_hit_rate', float('nan')):6.3f} "
-            f"{row.get('false_positives_per_set', float('nan')):6.2f}"
+            f"{row.get('false_positives_per_set', float('nan')):6.2f} "
+            f"{row.get('suggestions', 0):6d} {row.get('held_back', 0):5d}"
         )
     print(f"report written to {out}")
     return 0
