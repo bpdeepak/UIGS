@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from app.assistant import Assistant, ProviderError
+from app.assistant import SYSTEM_PROMPT, Assistant, ProviderError, _Toolbox
 from app.schemas import ConflictView, GraphContext
 
 
@@ -236,3 +236,34 @@ def test_prose_after_the_repair_turn_is_an_answer_not_a_loop():
 def test_an_unanswerable_question_can_say_so():
     provider = ScriptedProvider([json.dumps({"answer": "Your credentials do not state that.", "proposals": []})])
     assert ask(Assistant(providers=[provider])).answer == "Your credentials do not state that."
+
+
+CONTEXT_TEXT = """Graph context:
+- dateOfBirth: <DOB_1>
+- email: <EMAIL_1>
+- name: <NAME_1>
+Conflicts:
+- c1 (dateOfBirth): claim-26=<DOB_1> vs claim-25=<DOB_2>
+Credentials: cred-1, cred-2"""
+
+
+def test_a_lookup_with_a_whole_question_finds_the_attribute():
+    # The model often passes the question through instead of the attribute name.
+    assert _Toolbox(CONTEXT_TEXT).call("lookup_attribute", "What is my name?") == "- name: <NAME_1>"
+
+
+def test_a_missed_lookup_shows_the_context_instead_of_a_dead_end():
+    # "No credential states x" reads as an empty graph, and the model gives up.
+    answer = _Toolbox(CONTEXT_TEXT).call("lookup_attribute", "passport number")
+    assert "No attribute matched" in answer
+    assert "- name: <NAME_1>" in answer
+
+
+def test_the_prompt_answers_with_placeholders_rather_than_refusing():
+    assert "Your name is <NAME_1>." in SYSTEM_PROMPT
+    assert "never tell the user you do not know a value that appears in the context" in SYSTEM_PROMPT
+
+
+def test_an_answer_that_quotes_a_placeholder_is_restored():
+    provider = ScriptedProvider([json.dumps({"answer": "Your name is <NAME_1>.", "proposals": []})])
+    assert ask(Assistant(providers=[provider])).answer == "Your name is B P Deepak."

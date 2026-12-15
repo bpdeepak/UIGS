@@ -63,8 +63,10 @@ MAX_CONTEXT_CHARS = 4000
 
 SYSTEM_PROMPT = """You answer questions about one person's identity graph.
 
-Values are pseudonymised: <EMAIL_1>, <NAME_1> and so on stand for real values you
-never see. Reason about which credential supports which fact, and about conflicts.
+The values in the context are placeholders such as <NAME_1> and <EMAIL_2>. They are
+not missing data: each one IS the value, and the system swaps it back for the real
+text before the user reads your answer. So answer with the placeholder in place, and
+never tell the user you do not know a value that appears in the context.
 
 You have three read-only tools. To use one, reply with JSON only:
   {"tool": "lookup_attribute", "argument": "<attribute name>"}
@@ -82,8 +84,13 @@ proposal must name a claim id that appears in the context: anything else is
 discarded. Leave proposals empty when the question needs no change. Never invent a
 value, a credential or a conflict that is not in the context.
 
-Worked example. Given a context that lists "email: <EMAIL_1>" and one conflict on
-dateOfBirth, and the question "which date of birth is right?", a good reply is:
+Worked example 1. Context lists "- name: <NAME_1>", question "What is my name?".
+The right reply is:
+  {"answer": "Your name is <NAME_1>.", "proposals": []}
+Not "I do not have your name": the name is right there as a placeholder.
+
+Worked example 2. Context lists "email: <EMAIL_1>" and one conflict on dateOfBirth,
+question "which date of birth is right?", a good reply is:
   {"tool": "lookup_attribute", "argument": "dateOfBirth"}
 and, once the tool result comes back, a good final reply is:
   {"answer": "<DATE_1> appears in one credential and <DATE_2> in another; the
@@ -92,10 +99,11 @@ and, once the tool result comes back, a good final reply is:
                   "preferred_claim_id": "<claim id from the context>",
                   "note": "<why that claim wins>"}]}
 
-The question is never an attribute name. Read the context, then answer about what
-is in it. If the context genuinely does not cover the question, say so in the answer
-field: {"answer": "Your credentials do not state that.", "proposals": []}. Never
-reply in prose."""
+The question is never an attribute name. Read the context first, then answer about
+what is in it. Only when the attribute the question asks about is genuinely absent
+from the context do you say so, and then name what you looked for:
+{"answer": "No credential states <the attribute you looked for>.", "proposals": []}.
+Never reply in prose."""
 
 
 # Provider error kinds. The dashboard shows a different message for each, because
@@ -240,7 +248,14 @@ class Assistant:
         hidden = Pseudonymizer()
         # The question is pseudonymised too: people type their own email into it.
         asked = hidden.hide("question", question)
-        messages = [{"role": "user", "content": _render_context(context, hidden) + "\n\nQuestion: " + asked}]
+        rendered = _render_context(context, hidden)
+        # Counts only, never values: this is how a support log answers "did the graph
+        # context actually arrive, and was it empty?" without exposing the data.
+        logger.info(
+            "assistant asked: attributes=%d conflicts=%d credentials=%d prompt_chars=%d",
+            len(context.attributes), len(context.conflicts), len(context.credentials), len(rendered),
+        )
+        messages = [{"role": "user", "content": rendered + "\n\nQuestion: " + asked}]
         last_error: ProviderError | None = None
         for provider in self.providers:
             try:
@@ -317,9 +332,9 @@ class _Toolbox:
         if tool == "list_credentials":
             return self.context_text
         if tool == "lookup_attribute":
-            return _grep(self.context_text, argument) or f"No credential states {argument}."
+            return _lookup(self.context_text, argument)
         if tool == "explain_conflict":
-            return _grep(self.context_text, argument) or f"No conflict with id {argument}."
+            return _lookup(self.context_text, argument)
         return f"Unknown tool {tool}. Use lookup_attribute, explain_conflict or list_credentials."
 
 
@@ -351,12 +366,29 @@ def _plain(value: str) -> str:
     return re.sub(r"[^\w.\-:@]", "", str(value))[:120]
 
 
-def _grep(text: str, needle: str) -> str:
-    """Return the context lines that mention needle; the tools are searches, not queries."""
-    if not needle:
-        return ""
-    lowered = needle.lower()
-    return "\n".join(line for line in text.splitlines() if lowered in line.lower())
+# _STOPWORDS are the words a question wraps around an attribute name. Dropping them
+# is what lets "What is my name?" find the line that says "- name: <NAME_1>".
+_STOPWORDS = frozenset(
+    """a about all am an and any are as at be by can could credential credentials
+    did do does for from has have how i if in into is it its me my of on or our say
+    says show shows state states tell that the their them there these they this to
+    was were what when where which who why will with you your""".split()
+)
+
+
+def _lookup(text: str, argument: str) -> str:
+    """Return the context lines that mention any word of the argument.
+
+    A miss returns the whole context rather than "no credential states x": the model
+    reads a bare miss as an empty graph and gives up, and the context is small enough
+    that showing it is cheaper than a wrong refusal.
+    """
+    words = [w for w in re.split(r"[^a-z0-9]+", (argument or "").lower()) if w and w not in _STOPWORDS]
+    if words:
+        hits = [line for line in text.splitlines() if any(word in line.lower() for word in words)]
+        if hits:
+            return "\n".join(hits)
+    return f"No attribute matched {argument!r}. The full context follows:\n{text}"
 
 
 def _parse_reply(reply: str) -> dict | None:
