@@ -88,6 +88,69 @@ answer, and an assistant that reads the graph without ever writing to it.
    leaving it: today `proof` is stored and ignored, and uploads cannot pose as a
    verified sign-in (that guard already exists from Phase 2b).
 
+## Hardening and resource pass
+
+Everything below was added on the same branch after the first review request.
+
+### What the pass found and fixed
+
+| Finding | Fix |
+|---|---|
+| A signed body that broke the contract raised an unhandled validation error, so a bad request was a 500 | `app/api.py` parses through one helper that turns a contract violation into a 422 |
+| `threshold: 0.0` fell back to the default, because 0 is falsy | Explicit `is None` checks in the route and the link service |
+| A non-finite score would serialise to invalid JSON | `clamp`: NaN to 0, infinities to the ends of the range |
+| The pairwise loop was unbounded: 5000 credentials meant 12.5 million comparisons | `MaxCandidateCredentials = 64` (at most 2016 pairs per pass) |
+| The suggestion list written to Redis and Neo4j had no ceiling | `maxStoredSuggestions = 50` |
+| An outbound response was decoded with no size limit | `maxResponseBody = 1 MiB` in the intelligence client, and the success body of a decision is drained so the connection is reused |
+| One request could carry an unbounded attribute map, question or prompt | `MAX_ATTRIBUTES 200`, `MAX_VALUE_CHARS 4096`, question 500 characters, prompt context 4000 characters, tool loop 3 steps |
+| The assistant charged the daily quota before a question that could not be answered | Question length is checked first |
+
+### Tests added for the failure paths
+
+Go: an oversized response is refused; a cancelled context ends the outbound call instead of waiting out the 30 s client timeout; 5000 credentials stay bounded; 8 concurrent confirm/reject attempts produce exactly one winner and the rest get `ALREADY_DECIDED`; the stored list stays under the cap; a cancelled request reads as an empty list rather than an error; an oversized question never reaches the model. The whole suite now runs under `-race` in all three modules.
+
+Python: a malformed body with a valid signature is a 422; an oversized attribute map is a 422; `threshold: 0.0` is honoured; NaN and infinities clamp; 4 KiB values, unicode names and unparseable dates all keep every feature in [0, 1]; a corrupt model file is refused; a large graph produces a bounded prompt.
+
+### Numbers (measured on the dev box, 2026-12-15)
+
+| Measure | Value |
+|---|---|
+| `import app.api` | 0.19 s, 44.5 MB resident |
+| xgboost model load at startup | 0.24 s, 108.5 MB resident |
+| One scored pair, model | 0.43 ms |
+| One scored pair, baseline | 0.27 ms |
+| Idle CPU after startup | none: no background tasks, no polling |
+| Outbound timeouts | intelligence 30 s, ingestion 30 s, Groq/Gemini 20 s; no retries anywhere, so no retry storm |
+
+### Bounds and expiry, in one place
+
+| Thing | Bound |
+|---|---|
+| Credentials considered per suggestion pass | 64 |
+| Pairs sent to the scorer | 200 (`LINK_MAX_PAIRS`) |
+| Suggestions cached and written to the graph | 50 |
+| Suggestion cache | 10 min fresh, 24 h stale, invalidated on every graph change |
+| Assistant answer cache | 6 h, keyed by a fingerprint of question plus graph |
+| Assistant quota | 20 questions per user per day (`ASSISTANT_DAILY_QUOTA`), counter expires after 25 h |
+| Attributes, values, question, prompt | 200 / 4096 / 500 / 4000 characters |
+| Tool loop | 3 steps |
+| Response buffered from the intelligence service | 1 MiB |
+| Graph cache (pre-existing) | 60 s, versioned per user |
+
+### Dependencies the branch adds
+
+| Dependency | Why |
+|---|---|
+| fastapi, uvicorn, pydantic | the service itself |
+| httpx | the two model providers, plain HTTPS |
+| xgboost | the scorer and its TreeSHAP explanations (brings numpy) |
+
+Dropped before pushing: `numpy` (xgboost already requires it, and nothing imports it directly), `pyyaml` (only the OpenAPI export script needs it, so it moved to `requirements-dev.txt`), and the `uvicorn[standard]` extra, which pulls uvloop, httptools, watchfiles and PyYAML that a single-worker free instance does not use.
+
+### Idle behaviour on a sleeping instance
+
+The Python service has no timers, no pollers and no scheduled work: it sleeps when Render sleeps, and the first request after a cold start pays only the process start plus the 0.24 s model load. graph-engine's only background loop is the expiry scheduler that already existed (60 s ticker, in-process, and a ticker does not keep a Render service awake: only inbound traffic does). Nothing new polls a free-tier service on a short interval, and no call retries, so a sleeping or rate-limited dependency costs one failed call, not a storm.
+
 ## Open items
 
 1. **A model key for the assistant.** Set `GROQ_API_KEY` (or `GEMINI_API_KEY`) on the
