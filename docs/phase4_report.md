@@ -151,6 +151,75 @@ Dropped before pushing: `numpy` (xgboost already requires it, and nothing import
 
 The Python service has no timers, no pollers and no scheduled work: it sleeps when Render sleeps, and the first request after a cold start pays only the process start plus the 0.24 s model load. graph-engine's only background loop is the expiry scheduler that already existed (60 s ticker, in-process, and a ticker does not keep a Render service awake: only inbound traffic does). Nothing new polls a free-tier service on a short interval, and no call retries, so a sleeping or rate-limited dependency costs one failed call, not a storm.
 
+## Independent review: what was fixed, and what was not
+
+A second agent reviewed the branch with none of this context. Its findings, and what
+happened to each:
+
+| Finding | What was done |
+|---|---|
+| A decided pair came back after a rebuild and could never be answered again | The reset carries the answers: the demo reset lists the user's recorded decisions and puts them in the RESET payload, and the graph engine replays them once the credentials are in. A decision whose credentials are gone is skipped, not fatal. Tests: the payload carries both answers; a reset whose answers cannot be read is refused rather than recorded; the processor replays them |
+| The assistant's proposal could never be applied: the conflict context had no claim ids | `AskConflict` and `ConflictView` carry `claim_a_id`/`claim_b_id`; the Python prompt shows `claim_id=value`; a proposal whose claim id is not one of the conflict's claims is dropped on both sides. Go test: a made-up claim id is dropped |
+| The unauthenticated body was buffered before the signature check | `MAX_BODY_BYTES = 64 KiB`: refused from `content-length` before reading, and again after reading. Test: an oversized unsigned body is a 413, and a body just under the cap still reaches the signature check |
+| Reversed pair order made two edges, and `CheckLink` matched one direction | The pair is sorted before the edge id is derived, and both directions are matched |
+| A request that omitted `confirmed` was recorded as a permanent rejection | The field is `*bool`; a missing value is a 400. Tests cover both |
+| Every scorer failure looked like "no suggestions", a wrong secret included | A 4xx from the scorer is `ErrRejected`: logged at Error and returned. Timeouts and 5xx keep serving the previous list |
+| The Dockerfile hardcoded port 8083 | `CMD` binds `${PORT:-8083}`, and the healthcheck reads the same variable |
+| The request bodies were undocumented in the committed OpenAPI, and the live Go-to-Python check only ran by hand | Real request models (`ScoreRequest`, `AskRequest`) in the contract while the raw body stays what is signed, and a CI step that starts `intelligence` and runs `TestLive` |
+| httpx failures were not provider errors; a failed answer charged quota | `httpx.TimeoutException`/`TransportError` become `ProviderError`, and the question is charged after the model answered |
+| The fallback provider could inherit a partial conversation | Each provider gets its own copy of the message list |
+| `changed` was always true on a replay | `ApplyLinkDecision` reports whether the edge is new |
+| `pyyaml` in runtime requirements; `uvicorn[standard]` for a single worker | Moved to dev requirements; plain `uvicorn` |
+| The question reached the model raw and attribute names went unescaped into the prompt | The question is pseudonymised like every other value, and prompt structure characters are stripped from names and ids |
+| The eval fixture held his real name, email and date of birth | Replaced with a synthetic identity. The dead `proposals_must_reference_context` key is gone: `run.py` enforces it on every case |
+
+Not changed, with the reason: the review suggested making the audit log the source of
+truth for the decided set. It already is for the answers themselves, and the reset now
+carries them; reading `link_decisions` from graph-engine would mean giving that service
+a Postgres connection it does not have, which breaks the rule that each service keeps
+its own store. If the decided set ever needs to be readable without a reset, an
+internal endpoint on ingestion is the smaller step.
+
+## What the scorer does at a realistic base rate
+
+The training comparison in `training/train.py` scores an even split of matching and
+non-matching pairs. That measures whether the model can tell two documents apart; it
+does not measure the suggestion panel, where a real candidate set holds one or two
+matches among twenty documents.
+
+`training/evaluate.py` builds candidate sets at a 5% base rate (`--sets 300`, twenty
+candidates each, one true match), on three document shapes, and scores them with the
+model that ships. Full output, curves included, in `training/prevalence.json`.
+
+| Shape | Prevalence | Model | Average precision | Precision @ 0.6 | Recall @ 0.6 | Sets with the match on top | Wrong suggestions per screen |
+|---|---|---|---|---|---|---|---|
+| sparse | 5% | xgboost | 0.432 | 0.563 | 0.357 | 42.7% | 0.28 |
+| sparse | 5% | baseline | 0.233 | 0.531 | 0.343 | 30.3% | 0.30 |
+| dense | 5% | xgboost | 0.996 | 0.974 | 0.990 | 99.3% | 0.03 |
+| dense | 5% | baseline | 0.994 | 1.000 | 0.983 | 99.3% | 0.00 |
+| noisy | 5% | xgboost | 0.986 | 0.977 | 0.977 | 98.7% | 0.02 |
+| noisy | 5% | baseline | 0.976 | 0.993 | 0.937 | 98.0% | 0.01 |
+
+On the same shapes at an even split, average precision is 0.763 (sparse), 1.000
+(dense) and 0.997 (noisy) for the model. The balanced number overstates the model on
+thin documents by a wide margin, and that is where the honest statement is:
+
+**When a graph's documents are thin, the shipped threshold is not good enough.** At a
+5% base rate on the sparse shape, a suggestion that fires is right about half the time
+(precision 0.563), and only 42.7% of screens put the true match on top. The balanced
+figures hide this completely. The curve says where the trade sits, without tuning
+anything: on the sparse shape at 0.3 the model fires on 55.7% of true matches at
+precision 0.324; at 0.8 it is precision 0.918 on 18.7% recall; at 0.9 it is precision
+1.000 on 17.3% recall. The shipped 0.6 is a middle point that is defensible for dense
+graphs and too eager for sparse ones. A per-shape threshold, or requiring a second
+corroborating signal before a thin pair is suggested, is the fix, and it is a product
+decision rather than a measurement.
+
+On dense and noisy documents the model holds up at the realistic rate: precision stays
+above 0.97 at the shipped threshold, with roughly one wrong suggestion every 30 to 50
+screens. It beats the baseline on average precision on every shape, but on complete
+documents the two are close, so the model earns its place without earning much.
+
 ## Open items
 
 1. **A model key for the assistant.** Set `GROQ_API_KEY` (or `GEMINI_API_KEY`) on the
@@ -160,14 +229,19 @@ The Python service has no timers, no pollers and no scheduled work: it sleeps wh
    `confirmLink`, `rejectLink`, `askAssistant`), but no screen calls it yet: Phase 4's
    task table has no frontend task, so it was left out of this branch rather than
    half-built. The score bars read `contributions[].weight`.
-3. **End-to-end coverage in Compose.** `intelligence` is in `docker-compose.yml`, but
-   the e2e suite does not start it yet. The next test worth writing is: two sample
+3. **End-to-end coverage in Compose.** CI now starts `intelligence` and runs the live
+   Go-to-Python check against it, so a wire-format or signature mismatch fails the
+   build. The e2e suite still does not exercise the suggestion flow itself: two sample
    credentials that share a name and email, `make links` returns a suggestion,
-   `confirmLink` writes `CONFIRMED_SAME`, and a replay rebuilds it.
-4. **Deploy.** `render.yaml` has the third service and the `INTELLIGENCE_URL` wiring;
+   `confirmLink` writes `CONFIRMED_SAME`, and a replay rebuilds it is the next test
+   worth writing.
+4. **A threshold for thin pairs.** The prevalence numbers above say the shipped 0.6 is
+   too eager when documents carry little. That is his call, not a silent change: the
+   measurement and the curve are in `training/prevalence.json`.
+5. **Deploy.** `render.yaml` has the third service and the `INTELLIGENCE_URL` wiring;
    the first deploy needs his Render account, and the Blueprint will ask for
    `INTELLIGENCE_URL` (graph-engine) and the model keys.
-5. **Retraining on real labels.** `link_decisions` is the label store. A small
+6. **Retraining on real labels.** `link_decisions` is the label store. A small
    exporter (`SELECT source_id, target_id, confirmed FROM link_decisions`) feeding
    `training/train.py` is the next step once the demo account has a few answers.
 
@@ -181,4 +255,5 @@ make test-python      # intelligence tests
 make up               # brings up intelligence too
 make links            # asks for suggestions over GraphQL
 ```
-Then review, and raise the pull request himself.
+Pull request #6 is open against `main` and not merged; the review fixes and this
+measurement are further commits on the same branch.
