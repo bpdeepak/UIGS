@@ -105,8 +105,14 @@ def load_settings() -> Settings:
         assistant_switch=(_env("ASSISTANT_ENABLED") or "true").lower() not in ("false", "0", "no"),
         groq_api_key=_env("GROQ_API_KEY"),
         gemini_api_key=_env("GEMINI_API_KEY"),
-        groq_model=_env("GROQ_MODEL") or "llama-3.3-70b-versatile",
-        gemini_model=_env("GEMINI_MODEL") or "gemini-2.0-flash",
+        # Both defaults are checked against the providers' own model lists, because a
+        # retired name fails every call while looking like a temporary outage:
+        # gpt-oss-20b is on Groq's base plan (10 RPM, 100 RPD, 8K TPM), and
+        # gemini-3.8-flash is free of charge on the Gemini free tier. The old defaults
+        # were llama-3.3-70b-versatile (enterprise only, contact sales) and
+        # gemini-2.0-flash (shut down).
+        groq_model=_env("GROQ_MODEL") or "openai/gpt-oss-20b",
+        gemini_model=_env("GEMINI_MODEL") or "gemini-3.8-flash",
         llm_timeout_seconds=_float_env("LLM_TIMEOUT_SECONDS", 20.0),
     )
     settings.validate()

@@ -25,7 +25,7 @@ describe('describe', () => {
     [event('VC', { broken: true }), { title: 'Added a credential' }],
     [event('OIDC', { email: 'j@gmail.com' }), { title: 'Signed in with Google', detail: 'j@gmail.com' }],
     [event('RESET', { credentials: [{}, {}] }), { title: 'Demo reset', detail: 'Replaced with 2 sample credentials' }],
-    [event('DECISION', { preferred_claim_id: 'gone' }), { title: 'Settled a conflict', detail: 'Those credentials are no longer in your graph' }],
+    [event('DECISION', { preferred_claim_id: 'gone' }), { title: 'Settled a conflict', detail: 'Since replaced in your graph' }],
   ])('describes %#', (e, expected) => {
     expect(describeEvent(e, documents, false)).toEqual(expected);
   });

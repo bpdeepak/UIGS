@@ -181,6 +181,8 @@ func TestAskAssistant_MapsTheStates(t *testing.T) {
 		{"no model configured", nil, "ASSISTANT_DISABLED"},
 		{"quota spent", &fakeAssistant{err: assistant.ErrQuota}, "ASSISTANT_QUOTA"},
 		{"rate limited", &fakeAssistant{err: intelclient.ErrAssistantBusy}, "ASSISTANT_BUSY"},
+		{"provider refused", &fakeAssistant{err: intelclient.ErrAssistantUnavailable}, "ASSISTANT_UNAVAILABLE"},
+		{"unreadable answer", &fakeAssistant{err: intelclient.ErrAssistantUnusable}, "ASSISTANT_UNPARSEABLE"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

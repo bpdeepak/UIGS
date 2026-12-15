@@ -3,6 +3,7 @@ import { CredentialDocument } from '@/components/document/CredentialDocument';
 import { ConflictThread } from '@/components/document/ConflictThread';
 import { FactTable } from '@/components/profile/FactTable';
 import { TryDemoButton } from '@/components/session/TryDemoButton';
+import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { Logo } from '@/components/ui/Logo';
 import { buttonClass } from '@/components/ui/button';
 import { formatDate } from '@/lib/identity';
@@ -17,6 +18,7 @@ export default function HomePage() {
         <header className="flex h-16 items-center justify-between md:h-20">
           <Logo />
           <nav aria-label="Account" className="flex items-center gap-1">
+            <ThemeToggle variant="icon" />
             {/* The dashboard lets a signed-in visitor straight through and sends others to sign in. */}
             <Link href="/dashboard" className={buttonClass('quiet', 'sm')}>
               Sign in

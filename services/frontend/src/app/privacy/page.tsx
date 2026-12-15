@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { Logo } from '@/components/ui/Logo';
+import { ThemeToggle } from '@/components/theme/ThemeToggle';
 
 export const metadata = { title: 'Privacy' };
 
@@ -67,7 +68,7 @@ const SECTIONS: { title: string; body: React.ReactNode }[] = [
     body: (
       <p>
         You can see everything you added on the Activity page. There is no button to delete your account yet: email{' '}
-        <a href={`mailto:${CONTACT_EMAIL}`} className="font-medium text-accent underline underline-offset-2">
+        <a href={`mailto:${CONTACT_EMAIL}`} className="font-medium text-accent-ink underline underline-offset-2">
           {CONTACT_EMAIL}
         </a>{' '}
         from the address you signed up with and your account and everything in it will be deleted.
@@ -79,10 +80,11 @@ const SECTIONS: { title: string; body: React.ReactNode }[] = [
 export default function PrivacyPage() {
   return (
     <div className="min-h-screen">
-      <header className="mx-auto flex h-16 w-full max-w-[1240px] items-center px-5 md:h-20 md:px-8">
+      <header className="mx-auto flex h-16 w-full max-w-[1240px] items-center justify-between px-5 md:h-20 md:px-8">
         <Link href="/" className="rounded-md">
           <Logo />
         </Link>
+        <ThemeToggle variant="icon" />
       </header>
       <main className="mx-auto max-w-2xl px-5 pt-8 pb-24 md:px-8">
         <h1 className="text-[32px] leading-10 font-medium tracking-[-0.01em]">Privacy</h1>

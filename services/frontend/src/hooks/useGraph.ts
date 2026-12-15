@@ -55,8 +55,12 @@ export function useGraph() {
 
   const resolveMutation = useMutation({
     mutationFn: async (choices: Choice[]) => {
-      const results = await Promise.all(choices.map(resolveOne));
-      return results.some(Boolean);
+      // A dispute can span several conflicts: settle them all, then report the
+      // first failure, so one refusal does not hide the choices that did save.
+      const results = await Promise.allSettled(choices.map(resolveOne));
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      return results.some((result) => result.status === 'fulfilled' && result.value);
     },
     onSettled: refetch,
   });

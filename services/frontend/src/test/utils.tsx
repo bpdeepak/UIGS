@@ -55,7 +55,8 @@ type Handler = (body: Record<string, unknown> | undefined) => Response | Promise
 
 /**
  * Replaces fetch with the given routes. GraphQL calls are routed by operation:
- * `graphql:identityGraph`, `graphql:conflicts`, `graphql:resolveConflict`.
+ * `graphql:identityGraph`, `graphql:conflicts`, `graphql:resolveConflict`,
+ * `graphql:linkSuggestions`, `graphql:confirmLink`, `graphql:rejectLink`.
  */
 export function mockApi(routes: Record<string, Handler>, graph?: IdentityGraph, conflicts: Conflict[] = []) {
   const all: Record<string, Handler> = {
@@ -69,7 +70,15 @@ export function mockApi(routes: Record<string, Handler>, graph?: IdentityGraph, 
     let key = path;
     if (path === '/graphql') {
       const query = String(body?.query);
-      key = `graphql:${['resolveConflict', 'identityGraph', 'conflicts'].find((op) => query.includes(op))}`;
+      key = `graphql:${[
+        'resolveConflict',
+        'identityGraph',
+        'conflicts',
+        'linkSuggestions',
+        'confirmLink',
+        'rejectLink',
+        'askAssistant',
+      ].find((op) => query.includes(op))}`;
     }
     const handler = all[key];
     if (!handler) throw new Error(`unexpected request ${key}`);

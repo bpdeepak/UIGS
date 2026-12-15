@@ -26,9 +26,9 @@ export function ConflictThread({ children, className }: { children: React.ReactN
       {children}
       {thread && (
         <svg aria-hidden className="pointer-events-none absolute inset-0 z-10 size-full overflow-visible">
-          <path d={thread.path} fill="none" stroke="var(--color-stamp)" strokeWidth="1.5" />
+          <path d={thread.path} fill="none" stroke="var(--ui-stamp)" strokeWidth="1.5" />
           {thread.ends.map(([x, y]) => (
-            <circle key={`${x}-${y}`} cx={x} cy={y} r="4" fill="var(--color-stamp)" stroke="white" strokeWidth="1.5" />
+            <circle key={`${x}-${y}`} cx={x} cy={y} r="4" fill="var(--ui-stamp)" stroke="var(--ui-surface)" strokeWidth="1.5" />
           ))}
         </svg>
       )}

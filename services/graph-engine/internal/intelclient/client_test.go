@@ -100,6 +100,34 @@ func TestAsk_MapsTheStatesTheDashboardShows(t *testing.T) {
 	}
 }
 
+func TestAsk_AProviderRefusalIsNotDisabled(t *testing.T) {
+	// Same status as a missing key, different meaning: the model name or key is
+	// wrong, so the dashboard must not tell the visitor to try again later.
+	srv, _, _ := intelligenceStub(t, http.StatusServiceUnavailable, map[string]string{
+		"detail": "assistant_provider_error", "message": "the model refused the request",
+	})
+	_, err := newClient(t, srv.URL, secret).Ask(context.Background(), models.AskRequest{Question: "why?"})
+	if !errors.Is(err, ErrAssistantUnavailable) {
+		t.Fatalf("error = %v, want %v", err, ErrAssistantUnavailable)
+	}
+	if errors.Is(err, ErrAssistantDisabled) {
+		t.Errorf("a refusal must not read as a missing key")
+	}
+}
+
+func TestAsk_AnUnreadableAnswerIsNotAProviderFault(t *testing.T) {
+	srv, _, _ := intelligenceStub(t, http.StatusServiceUnavailable, map[string]string{
+		"detail": "assistant_unparseable", "message": "the assistant could not produce a usable answer",
+	})
+	_, err := newClient(t, srv.URL, secret).Ask(context.Background(), models.AskRequest{Question: "why?"})
+	if !errors.Is(err, ErrAssistantUnusable) {
+		t.Fatalf("error = %v, want %v", err, ErrAssistantUnusable)
+	}
+	if errors.Is(err, ErrAssistantUnavailable) || errors.Is(err, ErrAssistantDisabled) {
+		t.Errorf("an unreadable answer must not read as a key problem")
+	}
+}
+
 func TestAsk_ReturnsTheAnswer(t *testing.T) {
 	srv, got, _ := intelligenceStub(t, http.StatusOK, models.AskResponse{
 		Answer: "Keep the newer date.", Provider: "groq",
@@ -166,5 +194,42 @@ func TestScore_GivesUpWhenTheCallerCancels(t *testing.T) {
 	// The client timeout is 30 s; the context must be what ends the call.
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Errorf("call took %v, want it to stop with the context", elapsed)
+	}
+}
+
+func TestAssistantIdentity_ComesFromHealth(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/health" {
+			t.Errorf("path = %s, want /health", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"status": "healthy", "assistant": "groq",
+			"assistant_model": "openai/gpt-oss-20b", "assistant_prompt_version": "2026-12-15.3",
+		})
+	}))
+	defer srv.Close()
+
+	client := newClient(t, srv.URL, secret)
+	model, prompt := client.AssistantIdentity(context.Background())
+	if model != "openai/gpt-oss-20b" || prompt != "2026-12-15.3" {
+		t.Fatalf("identity = %q/%q", model, prompt)
+	}
+	// Held for a minute, so asking again does not cost a request per question.
+	if _, _ = client.AssistantIdentity(context.Background()); calls != 1 {
+		t.Errorf("health calls = %d, want 1", calls)
+	}
+}
+
+func TestAssistantIdentity_IsEmptyWhenTheServiceIsUnreachable(t *testing.T) {
+	client, err := NewClient("http://127.0.0.1:1", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, prompt := client.AssistantIdentity(context.Background())
+	if model != "" || prompt != "" {
+		t.Errorf("identity = %q/%q, want empty", model, prompt)
 	}
 }

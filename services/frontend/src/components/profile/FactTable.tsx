@@ -57,7 +57,7 @@ export function FactTable({ facts, linkDisputes = true }: FactTableProps) {
                 )}
               >
                 <PrivateValue attribute={fact.attribute} value={value.value} />
-                {value.kept && <span className="ml-2 text-xs font-normal text-accent">Kept</span>}
+                {value.kept && <span className="ml-2 text-xs font-normal text-accent-ink">Kept</span>}
               </td>
               <td
                 className={clsx(

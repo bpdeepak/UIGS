@@ -36,6 +36,27 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:ge
 # keep the request (and a free-tier quota) alive.
 MAX_STEPS = 3
 
+# ASSISTANT_PROMPT_VERSION identifies this prompt and reply protocol. graph-engine
+# puts it in the answer cache key, so changing the prompt invalidates answers that
+# were produced by the previous one instead of serving them for hours.
+ASSISTANT_PROMPT_VERSION = "2026-12-15.3"
+
+# MAX_OUTPUT_TOKENS is generous on purpose. A JSON answer with one proposal runs to a
+# few hundred tokens, and a reply cut off mid-object cannot be parsed at all: a tight
+# budget turns a small model's long-winded answer into an unreadable one.
+MAX_OUTPUT_TOKENS = 1200
+
+# REPAIR_PROMPT is the one correction a model gets when its reply is not the object the
+# instructions asked for. Small free models stop mid-object or wrap it in a fence; one
+# explicit correction fixes that far more often than retrying the same request does.
+REPAIR_PROMPT = (
+    "That reply could not be read. Answer with one JSON object only, no prose and no code "
+    'fence: either {"tool": "<name>", "argument": "<text>"} or '
+    '{"answer": "<two or three sentences>", "proposals": []}. If the graph context does not '
+    'cover the question, say exactly that in the answer field: '
+    '{"answer": "Your credentials do not state that.", "proposals": []}.'
+)
+
 # MAX_CONTEXT_CHARS bounds the prompt. The caller sends one value per attribute, but a
 # large graph must not turn one question into a huge token bill.
 MAX_CONTEXT_CHARS = 4000
@@ -59,11 +80,43 @@ When you can answer, reply with JSON only:
 Proposals are suggestions for the user to approve; you never apply them. A
 proposal must name a claim id that appears in the context: anything else is
 discarded. Leave proposals empty when the question needs no change. Never invent a
-value, a credential or a conflict that is not in the context."""
+value, a credential or a conflict that is not in the context.
+
+Worked example. Given a context that lists "email: <EMAIL_1>" and one conflict on
+dateOfBirth, and the question "which date of birth is right?", a good reply is:
+  {"tool": "lookup_attribute", "argument": "dateOfBirth"}
+and, once the tool result comes back, a good final reply is:
+  {"answer": "<DATE_1> appears in one credential and <DATE_2> in another; the
+   conflict on dateOfBirth is the one to settle.",
+   "proposals": [{"kind": "resolve_conflict", "conflict_id": "<id from the context>",
+                  "preferred_claim_id": "<claim id from the context>",
+                  "note": "<why that claim wins>"}]}
+
+The question is never an attribute name. Read the context, then answer about what
+is in it. If the context genuinely does not cover the question, say so in the answer
+field: {"answer": "Your credentials do not state that.", "proposals": []}. Never
+reply in prose."""
+
+
+# Provider error kinds. The dashboard shows a different message for each, because
+# "busy, try again" and "this key or model is wrong" need different actions.
+KIND_QUOTA = "quota"
+KIND_REJECTED = "rejected"
+KIND_UNREACHABLE = "unreachable"
+KIND_EMPTY = "empty"
 
 
 class ProviderError(Exception):
-    """The model could not answer: quota, outage or a bad response."""
+    """The model could not answer, with the kind of failure and the provider's words.
+
+    kind is one of KIND_QUOTA (rate limited or out of credit), KIND_REJECTED (the
+    provider refused the request: bad key, unknown model, malformed body),
+    KIND_UNREACHABLE (network, DNS, timeout) or KIND_EMPTY (an answer with no text).
+    """
+
+    def __init__(self, message: str, kind: str = KIND_REJECTED) -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 class Provider(Protocol):
@@ -87,18 +140,22 @@ class GroqProvider:
         payload = {
             "model": self.model,
             "temperature": 0.1,
-            "max_tokens": 400,
+            "max_tokens": MAX_OUTPUT_TOKENS,
             "messages": [{"role": "system", "content": system}, *messages],
         }
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 resp = await client.post(GROQ_URL, json=payload, headers={"Authorization": f"Bearer {self.api_key}"})
         except httpx.HTTPError as err:
-            raise ProviderError(f"groq unreachable: {type(err).__name__}") from err
+            raise ProviderError(f"groq unreachable: {type(err).__name__}", KIND_UNREACHABLE) from err
         if resp.status_code == 429:
-            raise ProviderError("quota")
+            raise ProviderError(f"groq rate limited: {_provider_text(resp)}", KIND_QUOTA)
+        if resp.status_code >= 500:
+            raise ProviderError(f"groq unavailable ({resp.status_code}): {_provider_text(resp)}", KIND_UNREACHABLE)
         if resp.status_code >= 400:
-            raise ProviderError(f"groq {resp.status_code}")
+            raise ProviderError(
+                f"groq refused model {self.model} ({resp.status_code}): {_provider_text(resp)}", KIND_REJECTED
+            )
         return _first_text(resp.json())
 
 
@@ -117,23 +174,35 @@ class GeminiProvider:
         for message in messages:
             role = "model" if message["role"] == "assistant" else "user"
             contents.append({"role": role, "parts": [{"text": message["content"]}]})
-        payload = {"contents": contents, "generationConfig": {"temperature": 0.1, "maxOutputTokens": 400}}
+        payload = {"contents": contents, "generationConfig": {"temperature": 0.1, "maxOutputTokens": MAX_OUTPUT_TOKENS}}
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 resp = await client.post(
                     GEMINI_URL.format(model=self.model), json=payload, headers={"x-goog-api-key": self.api_key}
                 )
         except httpx.HTTPError as err:
-            raise ProviderError(f"gemini unreachable: {type(err).__name__}") from err
+            raise ProviderError(f"gemini unreachable: {type(err).__name__}", KIND_UNREACHABLE) from err
         if resp.status_code == 429:
-            raise ProviderError("quota")
+            raise ProviderError(f"gemini rate limited: {_provider_text(resp)}", KIND_QUOTA)
+        if resp.status_code >= 500:
+            raise ProviderError(f"gemini unavailable ({resp.status_code}): {_provider_text(resp)}", KIND_UNREACHABLE)
         if resp.status_code >= 400:
-            raise ProviderError(f"gemini {resp.status_code}")
+            raise ProviderError(
+                f"gemini refused model {self.model} ({resp.status_code}): {_provider_text(resp)}", KIND_REJECTED
+            )
         body = resp.json()
         try:
             return body["candidates"][0]["content"]["parts"][0]["text"]
         except (KeyError, IndexError) as err:
-            raise ProviderError("gemini returned no text") from err
+            raise ProviderError(f"gemini returned no text: {_provider_text(resp)}", KIND_EMPTY) from err
+
+
+def _provider_text(response: httpx.Response) -> str:
+    """The provider's own error text, trimmed. It is what makes a failure diagnosable."""
+    try:
+        return " ".join(response.text.split())[:300]
+    except Exception:  # noqa: BLE001 - never let logging the error raise
+        return "<unreadable body>"
 
 
 def build_providers(settings: Settings) -> list[Provider]:
@@ -160,6 +229,11 @@ class Assistant:
     def provider_name(self) -> str:
         return self.providers[0].name if self.providers else "none"
 
+    @property
+    def provider_model(self) -> str:
+        """The model name the first provider is asked for, for /health and the cache key."""
+        return getattr(self.providers[0], "model", "") if self.providers else ""
+
     async def ask(self, question: str, context: GraphContext) -> AskResponse:
         if not self.providers:
             raise ProviderError("no provider configured")
@@ -174,21 +248,53 @@ class Assistant:
                 # failed half way must not leave its partial conversation behind.
                 return await self._run(provider, list(messages), hidden, context)
             except ProviderError as err:
-                logger.warning("assistant provider failed", extra={"provider": provider.name, "reason": str(err)})
+                # The provider's own words are in the message: without them a bad model
+                # name and a rate limit look the same in the logs.
+                logger.warning("assistant provider %s failed (%s): %s", provider.name, err.kind, err)
                 last_error = err
         raise last_error or ProviderError("no provider answered")
+
+    async def _complete(self, provider: Provider, messages: list[dict[str, str]], prefill: bool) -> str:
+        """Ask the model, opening the JSON object for it when asked to.
+
+        A small model left to itself writes prose about the question. Opening the
+        assistant turn with "{" leaves it no room to do anything but continue the
+        object. A provider that refuses a trailing assistant turn gets one plain
+        request instead, so this can never be the reason a question fails.
+        """
+        if not prefill:
+            return await provider.complete(SYSTEM_PROMPT, messages)
+        opened = [*messages, {"role": "assistant", "content": "{"}]
+        try:
+            return "{" + await provider.complete(SYSTEM_PROMPT, opened)
+        except ProviderError as err:
+            if err.kind != KIND_REJECTED:
+                raise
+            logger.info("provider %s refused the JSON prefill, asking plainly", provider.name)
+            return await provider.complete(SYSTEM_PROMPT, messages)
 
     async def _run(
         self, provider: Provider, messages: list[dict[str, str]], hidden: Pseudonymizer, context: GraphContext
     ) -> AskResponse:
         context_tools = _Toolbox(messages[0]["content"])
+        repaired = False
         for _ in range(MAX_STEPS):
-            reply = await provider.complete(SYSTEM_PROMPT, messages)
+            reply = await self._complete(provider, messages, prefill=not repaired)
             messages.append({"role": "assistant", "content": reply})
             parsed = _parse_reply(reply)
-            if parsed is None:
-                # Not JSON: a plain prose answer is still useful, so keep it.
-                return AskResponse(answer=hidden.restore(reply.strip()), provider=provider.name)
+            if parsed is None or not _usable(parsed):
+                if not repaired:
+                    messages.append({"role": "user", "content": REPAIR_PROMPT})
+                    repaired = True
+                    continue
+                # Raw JSON is never an answer: a half-written object shown as prose is
+                # worse than saying the model did not produce one.
+                text = reply.strip()
+                if parsed is None and text and not _looks_like_json(reply):
+                    return AskResponse(answer=hidden.restore(text), provider=provider.name)
+                raise ProviderError(
+                    f"{provider.name} returned no usable answer: {_short(reply)}", KIND_EMPTY
+                )
             if "tool" in parsed:
                 result = context_tools.call(str(parsed.get("tool", "")), str(parsed.get("argument", "")))
                 messages.append({"role": "user", "content": f"Tool result:\n{result}"})
@@ -254,15 +360,48 @@ def _grep(text: str, needle: str) -> str:
 
 
 def _parse_reply(reply: str) -> dict | None:
-    """Pull the JSON object out of a reply, tolerating a fenced code block around it."""
-    match = re.search(r"\{.*\}", reply, re.DOTALL)
-    if not match:
+    """Pull the JSON object out of a reply, tolerating a code fence and trailing prose.
+
+    The first complete object is decoded, so an answer followed by commentary still
+    reads, and a reply cut off mid-object is refused instead of half-parsed.
+    """
+    text = _strip_fence(reply)
+    start = text.find("{")
+    if start < 0:
         return None
     try:
-        parsed = json.loads(match.group(0))
+        parsed, _ = json.JSONDecoder().raw_decode(text[start:])
     except json.JSONDecodeError:
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def _strip_fence(reply: str) -> str:
+    """Drop a ```json wrapper if the model added one."""
+    text = reply.strip()
+    fence = re.match(r"^```[A-Za-z]*\s*(.*?)(?:```)?$", text, re.DOTALL)
+    return fence.group(1).strip() if fence else text
+
+
+def _looks_like_json(reply: str) -> bool:
+    """True when the reply was meant to be JSON, so prose handling must not apply."""
+    text = _strip_fence(reply)
+    return text.startswith("{") or text.startswith("[")
+
+
+def _usable(parsed: dict) -> bool:
+    """A parsed object is usable if it asks for a tool, answers, or proposes something."""
+    if str(parsed.get("tool", "")).strip():
+        return True
+    if str(parsed.get("answer", "")).strip():
+        return True
+    proposals = parsed.get("proposals")
+    return isinstance(proposals, list) and bool(proposals)
+
+
+def _short(text: str, limit: int = 200) -> str:
+    """The reply's own words, one line, for the log."""
+    return " ".join(text.split())[:limit]
 
 
 def _proposals(raw: object, hidden: Pseudonymizer, context: GraphContext) -> list[Proposal]:

@@ -64,7 +64,32 @@ describe('ConflictsView', () => {
     renderInDashboard(<ConflictsView />);
 
     await userEvent.click(await screen.findByRole('button', { name: 'Keep john@acme.com' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('The conflict is still open: could not save your choice');
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Not everything was saved: could not save your choice. The list below shows what did.',
+    );
+  });
+
+  it('saves the choices it can and reports the one it could not', async () => {
+    // One fact disputed between the same two values twice: the first saves, the second fails.
+    let calls = 0;
+    const api = mockApi(
+      {
+        'graphql:resolveConflict': () => {
+          calls += 1;
+          return calls === 1
+            ? json(200, { data: { resolveConflict: true } })
+            : json(200, { errors: [{ message: 'could not save your choice' }] });
+        },
+      },
+      graph,
+      [emailConflict, { ...emailConflict, conflictId: 'c-email-2', attribute: 'email' }],
+    );
+    renderInDashboard(<ConflictsView />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep john@uni.edu' }));
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(sent(api, '/graphql').filter((body) => body.query.includes('resolveConflict'))).toHaveLength(2);
   });
 
   it('hides private values until one is revealed', async () => {
