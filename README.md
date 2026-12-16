@@ -4,7 +4,7 @@ A user-centric identity management platform that represents digital identity as 
 
 ## 🏗️ Project Status
 
-**Current Phase:** 4 - Intelligence, on a branch awaiting review (see `docs/phase4_report.md`)
+**Current Phase:** 4 - Intelligence, merged to main (see `docs/phase4_report.md`)
 
 | Phase | Name | Status |
 |-------|------|--------|
@@ -13,7 +13,7 @@ A user-centric identity management platform that represents digital identity as 
 | 2b | Go port + hardening (auth, outbox, Redis) | ✅ Complete |
 | 2c | Deploy (Vercel, Render, managed free tiers) | ✅ [Live](https://uigs.vercel.app) ([guide](docs/deploy.md)) |
 | 3 | Experience (sign-in, live updates, masking, activity, tests) | ✅ Complete |
-| 4 | Intelligence (link scoring, assistant, evals) | ✅ Built, on a branch |
+| 4 | Intelligence (link scoring, assistant, evals) | ✅ Merged to main |
 
 ## 🚀 Quick Start
 
