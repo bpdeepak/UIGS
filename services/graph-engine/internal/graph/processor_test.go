@@ -176,6 +176,22 @@ func TestProcessor_Reset(t *testing.T) {
 		}
 	})
 
+	t.Run("a reset clears the day's question budget with the graph", func(t *testing.T) {
+		// The nightly demo reset rebuilds the demo graph. Its shared question budget
+		// has to start again with it, or the first visitor of the day is told the
+		// budget is spent on a question nobody asked.
+		var reset []string
+		p := NewProcessor(&fakeApplier{}, Hooks{
+			GraphReset: func(_ context.Context, userID string) { reset = append(reset, userID) },
+		}, quiet)
+		if err := p.Handle(context.Background(), resetMessage(resetCredential("e1", ""))); err != nil {
+			t.Fatal(err)
+		}
+		if len(reset) != 1 || reset[0] != "u1" {
+			t.Errorf("budget reset for %v, want [u1]", reset)
+		}
+	})
+
 	t.Run("an empty reset clears the graph", func(t *testing.T) {
 		store := &fakeApplier{}
 		if err := NewProcessor(store, Hooks{}, quiet).Handle(context.Background(), resetMessage()); err != nil {

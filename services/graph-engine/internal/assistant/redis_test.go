@@ -49,6 +49,31 @@ func TestRedisBudget_CountsPerDay(t *testing.T) {
 	}
 }
 
+func TestRedisBudget_ResetStartsTheDayAgain(t *testing.T) {
+	mr, rdb := newRedis(t)
+	budget := NewRedisBudget(rdb)
+	budget.now = func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC) }
+	ctx := context.Background()
+
+	for i := 0; i < 2; i++ {
+		if ok, err := budget.Take(ctx, "demo", 2); err != nil || !ok {
+			t.Fatalf("question %d: ok=%v err=%v", i, ok, err)
+		}
+	}
+	if ok, _ := budget.Take(ctx, "demo", 2); ok {
+		t.Fatal("the third question must be refused")
+	}
+	if err := budget.Reset(ctx, "demo"); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if ok, _ := budget.Take(ctx, "demo", 2); !ok {
+		t.Error("after a graph reset the budget must start again")
+	}
+	if !mr.Exists("assist:demo:20261215") {
+		t.Error("the new count must be written under the same day key")
+	}
+}
+
 func TestRedisAnswerCache_RoundTrips(t *testing.T) {
 	_, rdb := newRedis(t)
 	cache := NewRedisCache(rdb, slog.New(slog.NewTextHandler(io.Discard, nil)))

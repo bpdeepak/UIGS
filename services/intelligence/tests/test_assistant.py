@@ -7,8 +7,9 @@ import json
 
 import pytest
 
-from app.assistant import SYSTEM_PROMPT, Assistant, ProviderError, _Toolbox
-from app.schemas import ConflictView, GraphContext
+from app.assistant import SYSTEM_PROMPT, Assistant, ProviderError, _Toolbox, _render_context
+from app.pseudonymize import Pseudonymizer
+from app.schemas import ClaimView, ConflictView, CredentialView, GraphContext
 
 
 class ScriptedProvider:
@@ -286,3 +287,84 @@ def test_a_conflict_question_is_answered_from_the_context():
     provider = ScriptedProvider([json.dumps({"answer": "I do not have enough information.", "proposals": []})])
     answer = ask(Assistant(providers=[provider]), "What do my credentials disagree about?")
     assert "dateOfBirth" in answer.answer and "disagree about" in answer.answer
+
+
+# --- expiry, privacy and ids: what the retest found wrong -------------------
+
+EXPIRING = GraphContext(
+    attributes={"name": "B P Deepak", "dateOfBirth": "1990-01-01"},
+    credentials=[
+        CredentialView(
+            id="8f14e45f-ceea-467a-9f0a-1b2c3d4e5f60",
+            issuer="Government of India",
+            type="Passport",
+            expiration_date="2019-04-02",
+            expired=True,
+            claims=[ClaimView(attribute="dateOfBirth", value="1990-01-01")],
+        ),
+        CredentialView(
+            id="c9f0f895-fb98-4a0d-8b1c-2d3e4f5a6b7c",
+            issuer="Karnataka RTO",
+            type="Driving Licence",
+            expiration_date="2030-01-01",
+            expired=False,
+            claims=[ClaimView(attribute="fullName", value="B P Deepak")],
+        ),
+    ],
+)
+
+
+def ask_expiring(assistant: Assistant, question: str, reveal: bool = False):
+    return asyncio.run(assistant.ask(question, EXPIRING, reveal))
+
+
+def test_an_expired_credential_reaches_the_model():
+    # The retest found the assistant never considered expiry: the expired credential
+    # was simply absent from the context it reasoned over.
+    rendered = _render_context(EXPIRING, Pseudonymizer())
+    assert "Passport from Government of India, expires 2019-04-02 (expired)" in rendered
+    assert "Driving Licence from Karnataka RTO, expires 2030-01-01 (valid)" in rendered
+
+
+def test_out_of_date_is_answered_as_expiry_not_as_a_conflict():
+    provider = ScriptedProvider([json.dumps({"answer": "Your credentials do not state that.", "proposals": []})])
+    answer = ask_expiring(Assistant(providers=[provider]), "Which of my credentials is out of date?")
+    assert "Passport" in answer.answer
+    assert "2019-04-02" in answer.answer
+    assert "disagree about" not in answer.answer.lower()
+    assert not answer.proposals
+
+
+def test_the_prompt_separates_expiry_from_conflict():
+    assert "Out of date is not the same as disagreeing" in SYSTEM_PROMPT
+    assert "never say the graph is consistent" in SYSTEM_PROMPT
+
+
+def test_a_private_value_is_masked_when_private_details_are_hidden():
+    provider = ScriptedProvider([json.dumps({"answer": "Your date of birth is <DOB_1>.", "proposals": []})])
+    answer = ask_expiring(Assistant(providers=[provider]), "When was I born?")
+    assert "1990-01-01" not in answer.answer
+    assert "••••••" in answer.answer
+
+
+def test_a_private_value_is_shown_when_the_user_asked_to_see_it():
+    provider = ScriptedProvider([json.dumps({"answer": "Your date of birth is <DOB_1>.", "proposals": []})])
+    answer = ask_expiring(Assistant(providers=[provider]), "When was I born?", reveal=True)
+    assert "1990-01-01" in answer.answer
+
+
+def test_a_claim_id_is_never_quoted_back():
+    # The retest saw raw claim UUIDs in an answer; the user has never seen them.
+    provider = ScriptedProvider(
+        [
+            json.dumps(
+                {
+                    "answer": "The value in claim 8f14e45f-ceea-467a-9f0a-1b2c3d4e5f60 is the older one.",
+                    "proposals": [],
+                }
+            )
+        ]
+    )
+    answer = ask_expiring(Assistant(providers=[provider]), "Which value is older?")
+    assert "8f14e45f" not in answer.answer
+    assert "one of your credentials" in answer.answer

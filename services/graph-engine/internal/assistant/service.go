@@ -108,7 +108,7 @@ func (s *Service) Enabled() bool { return s.client != nil }
 
 // Ask answers one question about the caller's graph. Any change the model proposes
 // comes back as a proposal: nothing here writes to the graph.
-func (s *Service) Ask(ctx context.Context, userID, question string) (models.AskResponse, error) {
+func (s *Service) Ask(ctx context.Context, userID, question string, revealPrivate bool) (models.AskResponse, error) {
 	if s.client == nil {
 		return models.AskResponse{}, ErrDisabled
 	}
@@ -123,7 +123,7 @@ func (s *Service) Ask(ctx context.Context, userID, question string) (models.AskR
 	if s.identity != nil {
 		model, promptVersion = s.identity.AssistantIdentity(ctx)
 	}
-	fingerprint, err := fingerprint(question, graphContext, model, promptVersion)
+	fingerprint, err := fingerprint(question, graphContext, model, promptVersion, revealPrivate)
 	if err != nil {
 		return models.AskResponse{}, err
 	}
@@ -132,7 +132,7 @@ func (s *Service) Ask(ctx context.Context, userID, question string) (models.AskR
 			return cached, nil
 		}
 	}
-	answer, err := s.client.Ask(ctx, models.AskRequest{Question: question, Context: graphContext})
+	answer, err := s.client.Ask(ctx, models.AskRequest{Question: question, Context: graphContext, RevealPrivate: revealPrivate})
 	if err != nil {
 		return models.AskResponse{}, err
 	}
@@ -183,13 +183,14 @@ func knownClaims(proposals []models.LinkProposal, conflicts []models.AskConflict
 
 // fingerprint identifies a question against the graph it was asked about, so an
 // answer is never served for a graph that has changed since.
-func fingerprint(question string, graphContext models.AskContext, model, promptVersion string) (string, error) {
+func fingerprint(question string, graphContext models.AskContext, model, promptVersion string, revealPrivate bool) (string, error) {
 	raw, err := json.Marshal(struct {
 		Question      string            `json:"question"`
 		Context       models.AskContext `json:"context"`
 		Model         string            `json:"model"`
 		PromptVersion string            `json:"prompt_version"`
-	}{Question: question, Context: graphContext, Model: model, PromptVersion: promptVersion})
+		RevealPrivate bool              `json:"reveal_private"`
+	}{Question: question, Context: graphContext, Model: model, PromptVersion: promptVersion, RevealPrivate: revealPrivate})
 	if err != nil {
 		return "", fmt.Errorf("fingerprinting question: %w", err)
 	}

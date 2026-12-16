@@ -78,6 +78,32 @@ class ConflictView(BaseModel):
     claim_b_value: str
 
 
+class ClaimView(BaseModel):
+    """One claim inside a credential, as the assistant reasons over it."""
+
+    attribute: str = Field(default="", max_length=MAX_ATTRIBUTE_NAME)
+    value: str = Field(default="", max_length=MAX_VALUE_CHARS)
+    status: str = Field(default="", max_length=64)
+
+
+class CredentialView(BaseModel):
+    """One credential the user holds.
+
+    Expired credentials are included on purpose. "Which of my credentials is out
+    of date?" is a question about them, and a credential the assistant never sees
+    cannot appear in its answer: leaving them out made every answer say the graph
+    was fine. expired is the caller's own verdict on expiration_date, so the two
+    never disagree.
+    """
+
+    id: str = Field(default="", max_length=128)
+    issuer: str = Field(default="", max_length=512)
+    type: str = Field(default="", max_length=256)
+    expiration_date: str = Field(default="", max_length=64)
+    expired: bool = False
+    claims: list[ClaimView] = Field(default_factory=list, max_length=MAX_ATTRIBUTES)
+
+
 class GraphContext(BaseModel):
     """The graph slice that travels with an assistant question.
 
@@ -88,12 +114,27 @@ class GraphContext(BaseModel):
 
     attributes: dict[str, str] = Field(default_factory=dict)
     conflicts: list[ConflictView] = Field(default_factory=list)
-    credentials: list[str] = Field(default_factory=list)
+    credentials: list[CredentialView] = Field(default_factory=list)
+
+    @field_validator("credentials", mode="before")
+    @classmethod
+    def _accept_bare_ids(cls, value: object) -> object:
+        """Tolerate the older shape, a list of credential ids.
+
+        graph-engine and this service deploy separately, so a request built by the
+        previous release must still parse: it simply carries no credential detail.
+        """
+        if isinstance(value, list):
+            return [{"id": item} if isinstance(item, str) else item for item in value]
+        return value
 
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     context: GraphContext
+    # reveal_private is the dashboard's "show private details" switch. It is off by
+    # default, so a caller that does not send it can only ever get masked values.
+    reveal_private: bool = False
 
 
 class Proposal(BaseModel):

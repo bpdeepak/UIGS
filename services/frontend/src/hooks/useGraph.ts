@@ -49,8 +49,8 @@ export function useGraph() {
   });
 
   const refetch = () => {
-    queryClient.invalidateQueries({ queryKey: ['identity-graph'] });
-    queryClient.invalidateQueries({ queryKey: ['conflicts'] });
+    void queryClient.invalidateQueries({ queryKey: ['identity-graph'] });
+    void queryClient.invalidateQueries({ queryKey: ['conflicts'] });
   };
 
   const resolveMutation = useMutation({
@@ -80,8 +80,13 @@ export function useGraph() {
     facts,
     isLoading: graphQuery.isLoading || conflictsQuery.isLoading,
     isFetching: graphQuery.isFetching || conflictsQuery.isFetching,
-    // A failed background refresh keeps the last good data on screen.
+    // Nothing to show at all: the page owns the empty and error states.
     error: (!graph && graphQuery.error) || (!conflictsQuery.data && conflictsQuery.error) || null,
+    // A refresh that failed while the last good data is still on screen. Without
+    // this the screen silently shows an old graph, which is how a dead refresh
+    // looked like a working one: the retest clicked Refresh, the request failed,
+    // and nothing on the page said so.
+    refreshError: graph || conflictsQuery.data ? (graphQuery.error ?? conflictsQuery.error ?? null) : null,
     refetch,
     resolve: resolveMutation.mutate,
     isResolving: resolveMutation.isPending,

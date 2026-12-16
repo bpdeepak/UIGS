@@ -71,7 +71,10 @@ func graphContext() models.AskContext {
 			ClaimAID: "claim-a", ClaimAValue: "2004-12-26",
 			ClaimBID: "claim-b", ClaimBValue: "2004-12-25",
 		}},
-		Credentials: []string{"cred-1"},
+		Credentials: []models.AskCredential{{
+			ID: "cred-1", Issuer: "Government of India", Type: "Passport",
+			ExpirationDate: "2031-04-02", Claims: []models.AskClaim{{Attribute: "fullName", Value: "B P Deepak", Status: "verified"}},
+		}},
 	}
 }
 
@@ -81,7 +84,7 @@ func TestAsk_AnswersChargesOnceAndCaches(t *testing.T) {
 	cache := &fakeCache{}
 	service := New(&fakeStore{context: graphContext()}, client, budget, cache, Config{DailyQuota: 5}, quiet())
 
-	got, err := service.Ask(context.Background(), "u1", "which date of birth?")
+	got, err := service.Ask(context.Background(), "u1", "which date of birth?", false)
 	if err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
@@ -102,7 +105,7 @@ func TestAsk_ServesACachedAnswerWithoutSpendingQuota(t *testing.T) {
 	cache := &fakeCache{answer: models.AskResponse{Answer: "cached"}, ok: true}
 	service := New(&fakeStore{context: graphContext()}, client, budget, cache, Config{}, quiet())
 
-	got, err := service.Ask(context.Background(), "u1", "same question")
+	got, err := service.Ask(context.Background(), "u1", "same question", false)
 	if err != nil || got.Answer != "cached" {
 		t.Fatalf("got %+v, err %v", got, err)
 	}
@@ -113,7 +116,7 @@ func TestAsk_ServesACachedAnswerWithoutSpendingQuota(t *testing.T) {
 
 func TestAsk_StopsAtTheDailyQuota(t *testing.T) {
 	service := New(&fakeStore{context: graphContext()}, &fakeClient{}, &fakeBudget{ok: false}, nil, Config{DailyQuota: 1}, quiet())
-	if _, err := service.Ask(context.Background(), "u1", "hello?"); !errors.Is(err, ErrQuota) {
+	if _, err := service.Ask(context.Background(), "u1", "hello?", false); !errors.Is(err, ErrQuota) {
 		t.Errorf("error = %v, want ErrQuota", err)
 	}
 }
@@ -121,7 +124,7 @@ func TestAsk_StopsAtTheDailyQuota(t *testing.T) {
 func TestAsk_DoesNotChargeForAnAnswerThatFailed(t *testing.T) {
 	budget := &fakeBudget{ok: true}
 	service := New(&fakeStore{context: graphContext()}, &fakeClient{err: errors.New("provider timed out")}, budget, nil, Config{DailyQuota: 5}, quiet())
-	if _, err := service.Ask(context.Background(), "u1", "hello?"); err == nil {
+	if _, err := service.Ask(context.Background(), "u1", "hello?", false); err == nil {
 		t.Fatal("a provider failure must surface")
 	}
 	if budget.calls != 0 {
@@ -138,7 +141,7 @@ func TestAsk_DropsProposalsThatNameAClaimItNeverSent(t *testing.T) {
 		},
 	}}
 	service := New(&fakeStore{context: graphContext()}, client, nil, nil, Config{}, quiet())
-	got, err := service.Ask(context.Background(), "u1", "which date of birth?")
+	got, err := service.Ask(context.Background(), "u1", "which date of birth?", false)
 	if err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
@@ -150,7 +153,7 @@ func TestAsk_DropsProposalsThatNameAClaimItNeverSent(t *testing.T) {
 func TestAsk_AsksAnywayWhenTheQuotaStoreIsDown(t *testing.T) {
 	client := &fakeClient{answer: models.AskResponse{Answer: "ok", Provider: "groq"}}
 	service := New(&fakeStore{context: graphContext()}, client, &fakeBudget{err: errors.New("redis down")}, nil, Config{}, quiet())
-	if _, err := service.Ask(context.Background(), "u1", "hello?"); err != nil {
+	if _, err := service.Ask(context.Background(), "u1", "hello?", false); err != nil {
 		t.Fatalf("Redis trouble must not block the assistant: %v", err)
 	}
 	if client.calls != 1 {
@@ -160,7 +163,7 @@ func TestAsk_AsksAnywayWhenTheQuotaStoreIsDown(t *testing.T) {
 
 func TestAsk_PropagatesAModelFailure(t *testing.T) {
 	service := New(&fakeStore{context: graphContext()}, &fakeClient{err: errors.New("429")}, nil, nil, Config{}, quiet())
-	if _, err := service.Ask(context.Background(), "u1", "hello?"); err == nil {
+	if _, err := service.Ask(context.Background(), "u1", "hello?", false); err == nil {
 		t.Error("want the model's error")
 	}
 }
@@ -170,26 +173,26 @@ func TestAsk_IsOffWithoutAClient(t *testing.T) {
 	if service.Enabled() {
 		t.Error("Enabled must be false without a client")
 	}
-	if _, err := service.Ask(context.Background(), "u1", "hello?"); !errors.Is(err, ErrDisabled) {
+	if _, err := service.Ask(context.Background(), "u1", "hello?", false); !errors.Is(err, ErrDisabled) {
 		t.Errorf("error = %v, want ErrDisabled", err)
 	}
 }
 
 func TestFingerprint_TracksTheGraph(t *testing.T) {
-	before, err := fingerprint("why?", graphContext(), "model-a", "prompt-1")
+	before, err := fingerprint("why?", graphContext(), "model-a", "prompt-1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	changed := graphContext()
 	changed.Attributes["name"] = "Someone Else"
-	after, err := fingerprint("why?", changed, "model-a", "prompt-1")
+	after, err := fingerprint("why?", changed, "model-a", "prompt-1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if before == after {
 		t.Error("a changed graph must not reuse an answer")
 	}
-	same, _ := fingerprint("why?", graphContext(), "model-a", "prompt-1")
+	same, _ := fingerprint("why?", graphContext(), "model-a", "prompt-1", false)
 	if same != before {
 		t.Error("the same question on the same graph must hit the cache")
 	}
@@ -198,14 +201,24 @@ func TestFingerprint_TracksTheGraph(t *testing.T) {
 func TestFingerprint_TracksTheModelAndPrompt(t *testing.T) {
 	// An answer produced by a different model, or by a different prompt, is not an
 	// answer to this question any more: the cache key has to move with both.
-	base, _ := fingerprint("why?", graphContext(), "model-a", "prompt-1")
-	otherModel, _ := fingerprint("why?", graphContext(), "model-b", "prompt-1")
-	otherPrompt, _ := fingerprint("why?", graphContext(), "model-a", "prompt-2")
+	base, _ := fingerprint("why?", graphContext(), "model-a", "prompt-1", false)
+	otherModel, _ := fingerprint("why?", graphContext(), "model-b", "prompt-1", false)
+	otherPrompt, _ := fingerprint("why?", graphContext(), "model-a", "prompt-2", false)
 	if base == otherModel {
 		t.Error("a model change must not reuse an answer")
 	}
 	if base == otherPrompt {
 		t.Error("a prompt change must not reuse an answer")
+	}
+}
+
+func TestFingerprint_TracksThePrivacySwitch(t *testing.T) {
+	// The same question gets a different answer depending on whether private
+	// details were shown, so the two must not share a cache entry.
+	hidden, _ := fingerprint("when was I born?", graphContext(), "model-a", "prompt-1", false)
+	shown, _ := fingerprint("when was I born?", graphContext(), "model-a", "prompt-1", true)
+	if hidden == shown {
+		t.Error("revealing private details must not reuse the masked answer")
 	}
 }
 
@@ -218,14 +231,14 @@ func TestAsk_KeysTheCacheByTheModelAndPrompt(t *testing.T) {
 	cache := &recordingCache{}
 	service := New(store, &fakeClient{}, nil, cache, Config{}, quiet()).
 		WithIdentity(fixedIdentity{model: "model-a", prompt: "prompt-1"})
-	if _, err := service.Ask(context.Background(), "u1", "why?"); err != nil {
+	if _, err := service.Ask(context.Background(), "u1", "why?", false); err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
 	first := cache.savedKey
 
 	other := New(store, &fakeClient{}, nil, cache, Config{}, quiet()).
 		WithIdentity(fixedIdentity{model: "model-b", prompt: "prompt-1"})
-	if _, err := other.Ask(context.Background(), "u1", "why?"); err != nil {
+	if _, err := other.Ask(context.Background(), "u1", "why?", false); err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
 	if cache.savedKey == first {
@@ -237,7 +250,7 @@ func TestAsk_RefusesAnOversizedQuestion(t *testing.T) {
 	client := &fakeClient{}
 	service := New(&fakeStore{context: graphContext()}, client, nil, nil, Config{}, quiet())
 	long := strings.Repeat("why? ", maxQuestionLen)
-	if _, err := service.Ask(context.Background(), "u1", long); !errors.Is(err, ErrQuestionTooLong) {
+	if _, err := service.Ask(context.Background(), "u1", long, false); !errors.Is(err, ErrQuestionTooLong) {
 		t.Errorf("error = %v, want ErrQuestionTooLong", err)
 	}
 	if client.calls != 0 {
@@ -273,7 +286,7 @@ func TestAsk_TheDemoHasItsOwnBudget(t *testing.T) {
 	t.Run("the demo gets the wider allowance", func(t *testing.T) {
 		budget := &limitBudget{ok: true}
 		service := New(&fakeStore{context: graphContext()}, &fakeClient{}, budget, nil, demo, quiet())
-		if _, err := service.Ask(context.Background(), "demo-1", "why?"); err != nil {
+		if _, err := service.Ask(context.Background(), "demo-1", "why?", false); err != nil {
 			t.Fatalf("Ask: %v", err)
 		}
 		if budget.limit != 60 {
@@ -284,7 +297,7 @@ func TestAsk_TheDemoHasItsOwnBudget(t *testing.T) {
 	t.Run("a spent demo is resting, not over budget", func(t *testing.T) {
 		budget := &limitBudget{ok: false}
 		service := New(&fakeStore{context: graphContext()}, &fakeClient{}, budget, nil, demo, quiet())
-		_, err := service.Ask(context.Background(), "demo-1", "why?")
+		_, err := service.Ask(context.Background(), "demo-1", "why?", false)
 		if !errors.Is(err, ErrDemoResting) {
 			t.Fatalf("error = %v, want ErrDemoResting", err)
 		}
@@ -296,7 +309,7 @@ func TestAsk_TheDemoHasItsOwnBudget(t *testing.T) {
 	t.Run("a normal user keeps the per-user limit", func(t *testing.T) {
 		budget := &limitBudget{ok: false}
 		service := New(&fakeStore{context: graphContext()}, &fakeClient{}, budget, nil, demo, quiet())
-		_, err := service.Ask(context.Background(), "someone-else", "why?")
+		_, err := service.Ask(context.Background(), "someone-else", "why?", false)
 		if !errors.Is(err, ErrQuota) {
 			t.Fatalf("error = %v, want ErrQuota", err)
 		}

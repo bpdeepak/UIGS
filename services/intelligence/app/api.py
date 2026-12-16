@@ -117,7 +117,7 @@ def create_app(
             raise HTTPException(status_code=503, detail="assistant_disabled")
         request = parse(AskRequest, body)
         try:
-            return await app.state.assistant.ask(request.question, request.context)
+            return await app.state.assistant.ask(request.question, request.context, request.reveal_private)
         except ProviderError as err:
             logger.warning("assistant unavailable (%s): %s", err.kind, err)
             if err.kind == KIND_QUOTA:

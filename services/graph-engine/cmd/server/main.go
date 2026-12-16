@@ -133,14 +133,7 @@ func run(logger *slog.Logger) error {
 		linkSvc = links.New(store, scorer, labels, links.NewRedisCache(rdb, links.CacheTTL, logger), links.Config{
 			Threshold: cfg.LinkThreshold, MaxPairs: cfg.LinkMaxPairs,
 		}, logger)
-		askSvc = assistant.New(store, asker, assistant.NewRedisBudget(rdb), assistant.NewRedisCache(rdb, logger),
-			assistant.Config{
-				DailyQuota:     cfg.AssistantQuota,
-				DemoUserID:     config.DemoUserID,
-				DemoDailyQuota: cfg.AssistantDemoQuota,
-			}, logger).WithIdentity(identity)
 		resolver.Links = linkSvc
-		resolver.Assistant = askSvc
 		changed := func(ctx context.Context, userID string) {
 			graphCache.Invalidate(ctx, userID)
 			linkSvc.Invalidate(ctx, userID)
@@ -148,6 +141,21 @@ func run(logger *slog.Logger) error {
 		}
 		scheduler := expiry.New(rdb, store, changed, logger)
 		hooks.GraphChanged = changed
+		// The demo graph is rebuilt every night; its shared question budget has to
+		// start again with it, or the first visitor of the day is told it is spent.
+		budget := assistant.NewRedisBudget(rdb)
+		askSvc = assistant.New(store, asker, budget, assistant.NewRedisCache(rdb, logger),
+			assistant.Config{
+				DailyQuota:     cfg.AssistantQuota,
+				DemoUserID:     config.DemoUserID,
+				DemoDailyQuota: cfg.AssistantDemoQuota,
+			}, logger).WithIdentity(identity)
+		resolver.Assistant = askSvc
+		hooks.GraphReset = func(ctx context.Context, userID string) {
+			if err := budget.Reset(ctx, userID); err != nil {
+				logger.Warn("assistant quota not reset with the graph", "user_id", userID, "error", err)
+			}
+		}
 		hooks.CredentialStored = func(ctx context.Context, userID, credentialID, expirationDate string) {
 			if err := scheduler.Schedule(ctx, userID, credentialID, expirationDate); err != nil {
 				logger.Warn("credential not scheduled for expiry", "credential_id", credentialID, "error", err)

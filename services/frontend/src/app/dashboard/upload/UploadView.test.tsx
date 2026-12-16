@@ -66,6 +66,43 @@ describe('UploadView', () => {
     expect(screen.queryByRole('button', { name: 'Add to graph' })).toBeNull();
   });
 
+  it('says a repeat upload was not added again, and sends a content key so it can tell', async () => {
+    // Uploading the same file twice used to be accepted twice and then silently
+    // dropped by the graph: the page said "added" and nothing changed.
+    const api = mockApi({
+      '/api/v1/ingest': () => json(200, { event_id: 'e1', status: 'duplicate', message: 'Already ingested' }),
+    });
+    renderInDashboard(<UploadView />);
+
+    await choose(vc);
+    await userEvent.click(await screen.findByRole('button', { name: 'Add to graph' }));
+
+    expect(await screen.findByText(/This credential is already in your graph/)).toBeTruthy();
+    expect(screen.queryByText('Added just now')).toBeNull();
+    const [call] = api.mock.calls.filter(([input]) => String(input) === '/api/v1/ingest');
+    expect(new Headers(call[1]?.headers).get('Idempotency-Key')).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('sends the same content key for the same file and a different one for another', async () => {
+    const api = mockApi({ '/api/v1/ingest': () => json(201, { event_id: 'e1', status: 'accepted' }) });
+    renderInDashboard(<UploadView />);
+
+    await choose(vc);
+    await userEvent.click(await screen.findByRole('button', { name: 'Add to graph' }));
+    await screen.findByText('Added just now');
+
+    await choose(vc, 'employment-copy.json');
+    await userEvent.click(await screen.findByRole('button', { name: 'Add to graph' }));
+    await waitFor(() =>
+      expect(api.mock.calls.filter(([input]) => String(input) === '/api/v1/ingest')).toHaveLength(2),
+    );
+
+    const keys = api.mock.calls
+      .filter(([input]) => String(input) === '/api/v1/ingest')
+      .map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'));
+    expect(keys[0]).toBe(keys[1]);
+  });
+
   it('shows why the server refused an upload', async () => {
     mockApi({ '/api/v1/ingest': () => json(422, { error: 'invalid_payload', message: 'issuer is reserved' }) });
     renderInDashboard(<UploadView />);

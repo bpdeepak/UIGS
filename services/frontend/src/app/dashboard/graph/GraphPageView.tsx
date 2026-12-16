@@ -9,7 +9,7 @@ import { buttonClass } from '@/components/ui/button';
 import { useGraph } from '@/hooks/useGraph';
 
 export function GraphPageView() {
-  const { graph, documents, conflicts, facts, isLoading, isFetching, error, refetch } = useGraph();
+  const { graph, documents, conflicts, facts, isLoading, isFetching, error, refreshError, refetch } = useGraph();
 
   return (
     <div className="flex flex-1 flex-col md:h-screen">
@@ -24,9 +24,9 @@ export function GraphPageView() {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col border-t border-line bg-surface">
-        {error && graph && (
+        {refreshError && (
           <p role="alert" className="mx-5 mt-4 rounded-lg bg-stamp-wash px-4 py-3 text-sm leading-5 text-stamp md:mx-8">
-            Could not refresh: {error.message}. The graph below is from your last successful check.
+            Could not refresh: {refreshError.message.replace(/\.$/, '')}. The graph below is from your last successful check.
           </p>
         )}
         {isLoading ? (

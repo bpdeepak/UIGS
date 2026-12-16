@@ -79,6 +79,13 @@ services:
       # Phase 4: the Python scorer and assistant.
       - key: INTELLIGENCE_URL
         sync: false
+      # Question budgets live here, where they are enforced. The demo is shared by
+      # every visitor, so it gets its own allowance; without these the defaults
+      # apply and nobody can see them from the dashboard.
+      - key: ASSISTANT_DAILY_QUOTA
+        value: "20"
+      - key: ASSISTANT_DEMO_DAILY_QUOTA
+        value: "60"
 
   - type: web
     name: uigs-intelligence
@@ -101,5 +108,3 @@ services:
         sync: false
       - key: LINK_THRESHOLD
         value: "0.6"
-      - key: ASSISTANT_DAILY_QUOTA
-        value: "20"

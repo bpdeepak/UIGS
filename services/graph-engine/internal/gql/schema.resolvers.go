@@ -13,6 +13,7 @@ import (
 
 	"github.com/uigs/graph-engine/internal/assistant"
 	"github.com/uigs/graph-engine/internal/intelclient"
+	"github.com/uigs/pkg/auth"
 )
 
 // ProcessPendingEvents is the resolver for the processPendingEvents field.
@@ -62,7 +63,7 @@ func (r *mutationResolver) AskAssistant(ctx context.Context, question string) (*
 	if asked == "" || len(asked) > maxQuestionLen {
 		return nil, codedError("ask a question of at most 500 characters", "BAD_USER_INPUT")
 	}
-	answer, err := r.Assistant.Ask(ctx, userID, asked)
+	answer, err := r.Assistant.Ask(ctx, userID, asked, auth.RevealPrivate(ctx))
 	switch {
 	case errors.Is(err, assistant.ErrDemoResting):
 		return nil, codedError(assistant.ErrDemoResting.Error(), "ASSISTANT_DEMO_RESTING")

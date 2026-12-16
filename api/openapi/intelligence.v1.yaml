@@ -93,6 +93,26 @@ paths:
           application/json:
             schema:
               $defs:
+                ClaimView:
+                  properties:
+                    attribute:
+                      type: string
+                      maxLength: 128
+                      title: Attribute
+                      default: ''
+                    value:
+                      type: string
+                      maxLength: 4096
+                      title: Value
+                      default: ''
+                    status:
+                      type: string
+                      maxLength: 64
+                      title: Status
+                      default: ''
+                  type: object
+                  title: ClaimView
+                  description: One claim inside a credential, as the assistant reasons over it.
                 ConflictView:
                   properties:
                     conflict_id:
@@ -128,6 +148,52 @@ paths:
                     The claim ids travel with the values: a proposal has to name a claim that exists,
 
                     and the model cannot invent one it was never shown.'
+                CredentialView:
+                  properties:
+                    id:
+                      type: string
+                      maxLength: 128
+                      title: Id
+                      default: ''
+                    issuer:
+                      type: string
+                      maxLength: 512
+                      title: Issuer
+                      default: ''
+                    type:
+                      type: string
+                      maxLength: 256
+                      title: Type
+                      default: ''
+                    expiration_date:
+                      type: string
+                      maxLength: 64
+                      title: Expiration Date
+                      default: ''
+                    expired:
+                      type: boolean
+                      title: Expired
+                      default: false
+                    claims:
+                      items:
+                        $ref: '#/components/schemas/ClaimView'
+                      type: array
+                      maxItems: 200
+                      title: Claims
+                  type: object
+                  title: CredentialView
+                  description: 'One credential the user holds.
+
+
+                    Expired credentials are included on purpose. "Which of my credentials is out
+
+                    of date?" is a question about them, and a credential the assistant never sees
+
+                    cannot appear in its answer: leaving them out made every answer say the graph
+
+                    was fine. expired is the caller''s own verdict on expiration_date, so the two
+
+                    never disagree.'
                 GraphContext:
                   properties:
                     attributes:
@@ -142,7 +208,7 @@ paths:
                       title: Conflicts
                     credentials:
                       items:
-                        type: string
+                        $ref: '#/components/schemas/CredentialView'
                       type: array
                       title: Credentials
                   type: object
@@ -163,6 +229,10 @@ paths:
                   title: Question
                 context:
                   $ref: '#/components/schemas/GraphContext'
+                reveal_private:
+                  type: boolean
+                  title: Reveal Private
+                  default: false
               type: object
               required:
               - question

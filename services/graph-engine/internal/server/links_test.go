@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
 	"testing"
 
 	"github.com/uigs/graph-engine/internal/assistant"
@@ -47,13 +50,14 @@ func (f *fakeLinks) Reject(_ context.Context, _, sourceID, targetID string) (boo
 }
 
 type fakeAssistant struct {
-	answer models.AskResponse
-	err    error
-	got    string
+	answer    models.AskResponse
+	err       error
+	got       string
+	gotReveal bool
 }
 
-func (f *fakeAssistant) Ask(_ context.Context, _, question string) (models.AskResponse, error) {
-	f.got = question
+func (f *fakeAssistant) Ask(_ context.Context, _, question string, revealPrivate bool) (models.AskResponse, error) {
+	f.got, f.gotReveal = question, revealPrivate
 	return f.answer, f.err
 }
 
@@ -192,6 +196,48 @@ func TestAskAssistant_MapsTheStates(t *testing.T) {
 				t.Errorf("code = %s, want %s", code, tc.wantCode)
 			}
 		})
+	}
+}
+
+func TestAskAssistant_CarriesThePrivacySwitch(t *testing.T) {
+	// The dashboard's "show private details" switch travels as a header, so an
+	// answer can respect it. Anything but an explicit true must read as hidden:
+	// a missing or malformed header may never reveal a private value.
+	for _, tc := range []struct {
+		header string
+		want   bool
+	}{
+		{"", false},
+		{"false", false},
+		{"no", false},
+		{"true", true},
+		{"TRUE", true},
+	} {
+		ask := &fakeAssistant{answer: models.AskResponse{Answer: "ok", Provider: "groq"}}
+		srv := newLinkServer(t, nil, ask)
+		body, err := json.Marshal(map[string]any{
+			"query":     askAssistantQuery,
+			"variables": map[string]any{"question": "when was I born?"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/graphql", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if tc.header != "" {
+			req.Header.Set("X-Reveal-Private", tc.header)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if ask.gotReveal != tc.want {
+			t.Errorf("header %q: reveal = %v, want %v", tc.header, ask.gotReveal, tc.want)
+		}
 	}
 }
 

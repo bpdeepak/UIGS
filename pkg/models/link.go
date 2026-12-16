@@ -53,7 +53,27 @@ type LinkProposal struct {
 type AskContext struct {
 	Attributes  map[string]string `json:"attributes"`
 	Conflicts   []AskConflict     `json:"conflicts"`
-	Credentials []string          `json:"credentials"`
+	Credentials []AskCredential   `json:"credentials"`
+}
+
+// AskCredential is one credential as the assistant needs it: what it is, who issued
+// it, when it stops being valid, and what it claims. Expired credentials are included
+// on purpose, because "which of my credentials is out of date?" has no answer
+// without them.
+type AskCredential struct {
+	ID             string     `json:"id"`
+	Issuer         string     `json:"issuer,omitempty"`
+	Type           string     `json:"type,omitempty"`
+	ExpirationDate string     `json:"expiration_date,omitempty"`
+	Expired        bool       `json:"expired"`
+	Claims         []AskClaim `json:"claims,omitempty"`
+}
+
+// AskClaim is one attribute a credential states.
+type AskClaim struct {
+	Attribute string `json:"attribute"`
+	Value     string `json:"value"`
+	Status    string `json:"status,omitempty"`
 }
 
 // AskConflict is one unresolved conflict, as the assistant needs to see it. The claim
@@ -72,6 +92,9 @@ type AskConflict struct {
 type AskRequest struct {
 	Question string     `json:"question"`
 	Context  AskContext `json:"context"`
+	// RevealPrivate is the visitor's "show private details" choice. When it is false
+	// the assistant must not put a masked value in its answer.
+	RevealPrivate bool `json:"reveal_private"`
 }
 
 // AskResponse is the assistant's answer, with any change it proposes.

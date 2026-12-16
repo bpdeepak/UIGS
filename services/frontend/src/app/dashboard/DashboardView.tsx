@@ -16,13 +16,19 @@ import { attributeLabel, displayValue, type Dispute } from '@/lib/identity';
 import { usePrivacy } from '@/components/privacy/Privacy';
 
 export function DashboardView() {
-  const { graph, documents, conflicts, disputes, facts, isLoading, isFetching, error, refetch } = useGraph();
+  const { graph, documents, conflicts, disputes, facts, isLoading, isFetching, error, refreshError, refetch } = useGraph();
   const claimCount = documents.reduce((n, d) => n + d.claims.length, 0);
   const expired = documents.filter((d) => d.expired).length;
 
   return (
     <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-5 py-6 md:px-8 md:py-8">
       <Header title="Dashboard" onRefresh={refetch} isRefreshing={isFetching} showAdd />
+
+      {refreshError && (
+        <p role="alert" className="mt-4 rounded-lg bg-stamp-wash px-4 py-3 text-sm leading-5 text-stamp">
+          Could not refresh: {refreshError.message.replace(/\.$/, '')}. Everything below is from your last successful check.
+        </p>
+      )}
 
       {!isLoading && !error && graph && documents.length > 0 && <SinceLastVisit />}
 

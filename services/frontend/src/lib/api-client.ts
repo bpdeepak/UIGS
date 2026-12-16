@@ -10,7 +10,9 @@ export interface IngestRequest {
 
 export interface IngestResponse {
   event_id: string;
+  /** "accepted" for a new credential, "duplicate" when this exact one is already stored. */
   status: string;
+  message?: string;
 }
 
 export interface Me {
@@ -19,8 +21,28 @@ export interface Me {
   display_name?: string;
 }
 
-export function ingestCredential(data: IngestRequest): Promise<IngestResponse> {
-  return postJSON<IngestResponse>('/api/v1/ingest', data);
+export function ingestCredential(data: IngestRequest, idempotencyKey?: string): Promise<IngestResponse> {
+  return postJSON<IngestResponse>(
+    '/api/v1/ingest',
+    data,
+    idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+  );
+}
+
+/**
+ * A stable key for one credential's content.
+ *
+ * Uploading the same file twice used to be accepted twice and then silently
+ * dropped by the graph, so the page said "added" and the graph never changed.
+ * With this key the second upload is answered as a duplicate and the page can say
+ * so. The same file always hashes to the same key, and a different one never does.
+ */
+export async function credentialKey(payload: Record<string, unknown>): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 export function signInDemo(): Promise<unknown> {

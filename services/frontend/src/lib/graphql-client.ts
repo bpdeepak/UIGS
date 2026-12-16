@@ -8,8 +8,19 @@ interface GraphQLResponse<T> {
   errors?: { message: string; extensions?: { code?: string } }[];
 }
 
-export async function gqlRequest<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
-  const res = await postJSON<GraphQLResponse<T>>('/graphql', { query, variables });
+export interface GqlOptions {
+  /** Sent with the request; the graph engine reads X-Reveal-Private from here. */
+  headers?: HeadersInit;
+  /** Lets a caller stop waiting for an answer that is taking too long. */
+  signal?: AbortSignal;
+}
+
+export async function gqlRequest<T>(
+  query: string,
+  variables?: Record<string, unknown>,
+  options: GqlOptions = {},
+): Promise<T> {
+  const res = await postJSON<GraphQLResponse<T>>('/graphql', { query, variables }, options.headers, options.signal);
   if (res.errors?.length) {
     const [first] = res.errors;
     throw new ApiError(first.message, 200, first.extensions?.code);

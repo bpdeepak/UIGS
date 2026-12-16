@@ -28,7 +28,7 @@ func NewRedisBudget(rdb redis.Cmdable) *RedisBudget {
 
 // Take charges one question and reports whether the caller is still within limit.
 func (b *RedisBudget) Take(ctx context.Context, userID string, limit int) (bool, error) {
-	key := "assist:" + userID + ":" + b.now().UTC().Format("20060102")
+	key := quotaKey(userID, b.now())
 	pipe := b.rdb.TxPipeline()
 	count := pipe.Incr(ctx, key)
 	// A little over a day, so the key outlives the day it counts and then goes.
@@ -37,6 +37,20 @@ func (b *RedisBudget) Take(ctx context.Context, userID string, limit int) (bool,
 		return true, err
 	}
 	return count.Val() <= int64(limit), nil
+}
+
+// Reset clears the questions counted for userID today.
+//
+// The demo account is rebuilt every night, and its question budget is one counter
+// shared by every visitor. Leaving the counter behind meant a freshly reset demo
+// could greet the first visitor of the day with "today's question budget is spent".
+func (b *RedisBudget) Reset(ctx context.Context, userID string) error {
+	return b.rdb.Del(ctx, quotaKey(userID, b.now())).Err()
+}
+
+// quotaKey is the per-user, per-UTC-day counter.
+func quotaKey(userID string, now time.Time) string {
+	return "assist:" + userID + ":" + now.UTC().Format("20060102")
 }
 
 // RedisCache keeps answers by question and graph fingerprint.
