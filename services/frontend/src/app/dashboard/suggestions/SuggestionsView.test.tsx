@@ -215,6 +215,24 @@ describe('SuggestionsView', () => {
     expect(sent(api, '/graphql').filter((body) => body.query.includes('linkSuggestions')).length).toBeGreaterThan(1);
   });
 
+  // The graph request is the only source of the credential count, and it is empty while
+  // loading and after a failure. Saying "you have no credentials" then would be a lie
+  // about the user's account, and after a failure it would stay on screen for good.
+  it('does not claim the user has no credentials when the graph failed to load', async () => {
+    mockApi(
+      {
+        'graphql:linkSuggestions': suggestionsRoute([]),
+        'graphql:identityGraph': () => json(500, { error: 'graph unavailable' }),
+      },
+      graph,
+    );
+    renderInDashboard(<SuggestionsView />);
+
+    expect(await screen.findByText('Nothing to review right now')).toBeTruthy();
+    expect(screen.getByText(/thin matches are held back/)).toBeTruthy();
+    expect(screen.queryByText(/You have no credentials/)).toBeNull();
+  });
+
   it('asks for a second credential when there is only one, rather than staying blank', async () => {
     const oneCredential = graphOf([
       { id: 'job', type: 'EmploymentCredential', issuer: 'Acme Corp', claims: [['j-name', 'name', 'John Doe']] },
