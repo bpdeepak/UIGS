@@ -43,6 +43,12 @@ type user struct {
 	Token string
 }
 
+// register creates a fresh account, so a test starts from an empty graph.
+//
+// The API allows five registrations a minute from one IP, and the suite needs more
+// than that as it grows. The limit is worth keeping, so a 429 is waited out here
+// instead of being worked around: the handler sends Retry-After: 60 and its window
+// is a minute, so a minute is the wait.
 func register(t *testing.T) user {
 	t.Helper()
 	body := map[string]string{"email": "e2e-" + randomHex(6) + "@uigs.test", "password": "e2e-password-" + randomHex(4)}
@@ -50,11 +56,19 @@ func register(t *testing.T) user {
 		AccessToken string `json:"access_token"`
 		UserID      string `json:"user_id"`
 	}
-	status := doJSON(t, http.MethodPost, ingestURL+"/api/v1/auth/register", "", nil, body, &resp)
-	if status != http.StatusCreated || resp.AccessToken == "" || resp.UserID == "" {
-		t.Fatalf("register: status %d, response %+v", status, resp)
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		status := doJSON(t, http.MethodPost, ingestURL+"/api/v1/auth/register", "", nil, body, &resp)
+		if status == http.StatusTooManyRequests && attempt < attempts {
+			t.Logf("register: rate limited, waiting a minute for the window to pass (attempt %d of %d)", attempt, attempts)
+			time.Sleep(61 * time.Second)
+			continue
+		}
+		if status != http.StatusCreated || resp.AccessToken == "" || resp.UserID == "" {
+			t.Fatalf("register: status %d, response %+v", status, resp)
+		}
+		return user{ID: resp.UserID, Token: resp.AccessToken}
 	}
-	return user{ID: resp.UserID, Token: resp.AccessToken}
 }
 
 // doJSON sends a JSON request and decodes a JSON response into out (if non-nil).
