@@ -18,6 +18,7 @@ from training.export_labels import (
     credential_id,
     examples,
     flatten,
+    go_json,
     oidc_to_vc,
     side_from_credential,
     sides_from_events,
@@ -206,3 +207,21 @@ def test_sides_are_keyed_on_the_derived_id():
     sides, _ = sides_from_events(events)
     assert set(sides) == {GO_CREDENTIAL_ID}
     assert isinstance(sides[GO_CREDENTIAL_ID], Side)
+
+
+# Printed by running json.Marshal on this value inside the graph engine's module.
+GO_JSON_EXPECTED = '{"a":"x\\u0026y","b":"\\u003cz\\u003e","list":["p\\u003cq","r\\u0026s"],"nested":{"a":true,"z":1}}'
+GO_JSON_VALUE = {"b": "<z>", "a": "x&y", "list": ["p<q", "r&s"], "nested": {"z": 1, "a": True}}
+
+
+def test_json_claims_are_marshalled_like_go():
+    # json.Marshal sorts keys at every level and escapes <, > and &; Python's json does neither.
+    assert go_json(GO_JSON_VALUE) == GO_JSON_EXPECTED
+
+
+def test_flatten_uses_the_go_json_form_for_an_array_claim():
+    # A map is flattened into dot-notation claims; an array is not, so it keeps its JSON form.
+    assert flatten({"tags": [{"b": "<z>", "a": "x&y"}]}) == {
+        "tags": '[{"a":"x\\u0026y","b":"\\u003cz\\u003e"}]'
+    }
+    assert flatten({"tags": {"b": "<z>", "a": "x&y"}}) == {"tags.a": "x&y", "tags.b": "<z>"}
