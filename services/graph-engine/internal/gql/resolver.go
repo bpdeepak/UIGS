@@ -175,7 +175,10 @@ func (r *Resolver) decideLink(ctx context.Context, sourceID, targetID string, co
 		r.log().Error("recording link decision failed", "error", err)
 		return false, codedError("could not save your answer, please try again", "INTERNAL_SERVER_ERROR")
 	}
-	r.invalidate(ctx, userID)
+	// The service drops both caches it holds an answer in - the suggestions list and the
+	// graph - beside the write that changed them. What is left for this layer is telling
+	// the browser, so the caches are dropped once and in one place.
+	r.notify(userID)
 	return ok, nil
 }
 
@@ -183,6 +186,10 @@ func (r *Resolver) invalidate(ctx context.Context, userID string) {
 	if r.Cache != nil {
 		r.Cache.Invalidate(ctx, userID)
 	}
+	r.notify(userID)
+}
+
+func (r *Resolver) notify(userID string) {
 	if r.Notify != nil {
 		r.Notify(userID)
 	}

@@ -132,7 +132,7 @@ func run(logger *slog.Logger) error {
 		// produced them, so a graph change drops them too.
 		linkSvc = links.New(store, scorer, labels, links.NewRedisCache(rdb, links.CacheTTL, logger), links.Config{
 			Threshold: cfg.LinkThreshold, MaxPairs: cfg.LinkMaxPairs,
-		}, logger)
+		}, logger).WithInvalidator(graphCache)
 		resolver.Links = linkSvc
 		changed := func(ctx context.Context, userID string) {
 			graphCache.Invalidate(ctx, userID)
