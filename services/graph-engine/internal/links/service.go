@@ -42,9 +42,9 @@ type Cache interface {
 	Invalidate(ctx context.Context, userID string)
 }
 
-// Invalidator drops cached views of a user's graph. Reading a graph is cached, and
-// writing the LIKELY_SAME edges is a write of its own, so it has to say when the
-// cached copy is stale.
+// Invalidator drops cached views of a user's graph. Reading a graph is cached, and this
+// service writes it on two paths of its own - the LIKELY_SAME edges and a decision - so
+// it has to say when the cached copy is stale.
 type Invalidator interface {
 	Invalidate(ctx context.Context, userID string)
 }
@@ -188,8 +188,15 @@ func (s *Service) decide(ctx context.Context, userID, sourceID, targetID string,
 	if _, err := s.store.ApplyLinkDecision(ctx, userID, d); err != nil {
 		s.log().Warn("applying link decision failed; its queued event will apply it", "user_id", userID, "error", err)
 	}
+	// Both caches hold an answer this decision has just changed: the suggestions list,
+	// where the pair is now answered, and the graph, whose edges moved. They are dropped
+	// here, beside the write, so a caller that is not the resolver cannot drop one and
+	// forget the other.
 	if s.cache != nil {
 		s.cache.Invalidate(ctx, userID)
+	}
+	if s.invalidate != nil {
+		s.invalidate.Invalidate(ctx, userID)
 	}
 	return true, nil
 }
