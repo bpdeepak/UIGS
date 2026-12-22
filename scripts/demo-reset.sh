@@ -32,7 +32,7 @@ curl -s -o /dev/null --max-time 120 "$GRAPH_URL/health" &
 # A sleeping free instance answers 502 until it has booted, and ingestion migrates on
 # startup, so wait for it: the retries below cannot outlast a cold start.
 echo "Waiting for ingestion to be ready (Postgres and the broker reachable)..."
-wait_until 300 "ingestion /ready" curl -sf -o /dev/null --max-time 60 "$INGEST_URL/ready"
+wait_until 600 "ingestion /ready" curl -sf -o /dev/null --max-time 60 "$INGEST_URL/ready"
 
 # Signed here, after the wait: pkg/auth allows 5 minutes of skew (maxSkew), so a timestamp
 # taken before a slow boot would arrive expired. Python reads the secret from the env, not argv.
@@ -56,7 +56,7 @@ if [ "$status" != 201 ]; then
 fi
 
 echo "Waiting for graph-engine to be ready (Neo4j and the broker reachable)..."
-wait_until 300 "graph-engine /ready" curl -sf -o /dev/null --max-time 60 "$GRAPH_URL/ready"
+wait_until 600 "graph-engine /ready" curl -sf -o /dev/null --max-time 60 "$GRAPH_URL/ready"
 
 token=$(curl -sf --max-time 120 -X POST "$INGEST_URL/api/v1/auth/demo" | jq -r .access_token)
 credentials() {
