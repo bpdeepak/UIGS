@@ -22,21 +22,6 @@ msg = "\n".join([os.environ["TS"], "POST", os.environ["REQ_PATH"],
                  hashlib.sha256(os.environ["BODY"].encode()).hexdigest()])
 print(hmac.new(os.environ["INTERNAL_HMAC_SECRET"].encode(), msg.encode(), hashlib.sha256).hexdigest())')
 
-echo "Waking graph-engine in the background..."
-curl -s -o /dev/null --max-time 120 "$GRAPH_URL/health" &
-
-echo "Posting the reset (a sleeping ingestion takes up to a minute to wake)..."
-status=$(curl -s -o /dev/stderr -w '%{http_code}' --max-time 150 \
-  --retry 4 --retry-delay 10 --retry-all-errors \
-  -X POST "$INGEST_URL$reset_path" \
-  -H 'Content-Type: application/json' -H "X-UIGS-Timestamp: $ts" -H "X-UIGS-Signature: $sig" \
-  --data-binary "$body")
-echo
-if [ "$status" != 201 ]; then
-  echo "reset failed: HTTP $status" >&2
-  exit 1
-fi
-
 # Polls until "$@" succeeds or the deadline passes.
 wait_until() {
   local deadline=$((SECONDS + $1)) what=$2
@@ -49,6 +34,29 @@ wait_until() {
     sleep 5
   done
 }
+
+echo "Waking both services in the background (a free instance sleeps after 15 idle minutes)..."
+curl -s -o /dev/null --max-time 120 "$GRAPH_URL/health" &
+curl -s -o /dev/null --max-time 120 "$INGEST_URL/health" &
+
+# Booting outlasts the retries below: Render answers 502 until the process is up, and
+# ingestion runs its migrations on startup. Wait for it, so the POST that follows is
+# the one that gets through, rather than the last of a doomed handful. Without this the
+# nightly run failed on a cold instance, ~40 s of 502s and no reset.
+echo "Waiting for ingestion to be ready (Postgres and the broker reachable)..."
+wait_until 300 "ingestion /ready" curl -sf -o /dev/null --max-time 60 "$INGEST_URL/ready"
+
+echo "Posting the reset..."
+status=$(curl -s -o /dev/stderr -w '%{http_code}' --max-time 150 \
+  --retry 4 --retry-delay 10 --retry-all-errors \
+  -X POST "$INGEST_URL$reset_path" \
+  -H 'Content-Type: application/json' -H "X-UIGS-Timestamp: $ts" -H "X-UIGS-Signature: $sig" \
+  --data-binary "$body")
+echo
+if [ "$status" != 201 ]; then
+  echo "reset failed: HTTP $status" >&2
+  exit 1
+fi
 
 echo "Waiting for graph-engine to be ready (Neo4j and the broker reachable)..."
 wait_until 300 "graph-engine /ready" curl -sf -o /dev/null --max-time 60 "$GRAPH_URL/ready"
