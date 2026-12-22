@@ -219,6 +219,25 @@ def test_json_claims_are_marshalled_like_go():
     assert go_json(GO_JSON_VALUE) == GO_JSON_EXPECTED
 
 
+def test_go_json_writes_non_english_text_through_as_itself():
+    # Go does not escape non-ASCII, and json.dumps does by default. A name or an address
+    # that reached the model as "Jos\u00e9" instead of "José" would be a different
+    # string from the one production computes for the same credential, so the feature
+    # built from it would be skewed for exactly the users whose text is not English.
+    assert go_json(["José"]) == '["José"]'
+    assert go_json({"name": "José", "city": "北京市"}) == '{"city":"北京市","name":"José"}'
+    # Inside an array claim, which is where scalar_string sends it.
+    assert go_json(["Müller", "Ångström"]) == '["Müller","Ångström"]'
+
+
+def test_go_json_still_escapes_the_html_and_line_separator_characters():
+    # Dropping ensure_ascii must not drop Go's other escapes: <, > and & keep the
+    # HTML escaping, and the two JavaScript line separators are always escaped.
+    assert go_json("<a>&b</a>") == r'"\u003ca\u003e\u0026b\u003c/a\u003e"'
+    assert go_json("a\u2028b") == '"a\\u2028b"'
+    assert go_json("a\u2029b") == '"a\\u2029b"'
+
+
 def test_flatten_uses_the_go_json_form_for_an_array_claim():
     # A map is flattened into dot-notation claims; an array is not, so it keeps its JSON form.
     assert flatten({"tags": [{"b": "<z>", "a": "x&y"}]}) == {
