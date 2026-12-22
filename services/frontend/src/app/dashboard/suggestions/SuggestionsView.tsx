@@ -13,7 +13,7 @@ import { pairLabel } from '@/lib/links';
 import type { LinkSuggestion } from '@/types/graph';
 
 export function SuggestionsView() {
-  const { documents } = useGraph();
+  const { documents, isLoading: graphLoading, error: graphError } = useGraph();
   const { suggestions, isLoading, isFetching, error, refetch, answer: answerPair, decidingPairId, failedPairId, decideError } =
     useLinkSuggestions();
   const [notice, setNotice] = useState<string | null>(null);
@@ -125,6 +125,10 @@ export function SuggestionsView() {
         // scorer is asleep with nothing cached. So the title says nothing about why, and
         // the body explains what makes a pair appear - never "add a credential" alone,
         // which would be wrong for a user who has nothing left to review.
+        //
+        // The credential count only means anything once the graph has arrived: while it
+        // is loading, and for good after it failed, `documents` is empty, and "you have
+        // no credentials" would be a lie about the user's account.
         <EmptyState
           title="Nothing to review right now"
           action={
@@ -138,7 +142,7 @@ export function SuggestionsView() {
             </div>
           }
         >
-          {documents.length > 1 ? (
+          {documents.length > 1 || graphLoading || graphError ? (
             <>
               A pair is only offered when two independent facts agree, so thin matches are held back rather than shown
               for you to reject. Scoring also runs in a service that sleeps when nobody is using it, so an empty list can
