@@ -85,3 +85,5 @@ htmlcov/
 # Papers
 papers/
 
+# Exported link labels (training/export_labels.py): real answers, not source
+services/intelligence/training/labels.jsonl
