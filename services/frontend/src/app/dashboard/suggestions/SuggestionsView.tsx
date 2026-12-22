@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Header } from '@/components/layout/Header';
 import { SuggestionCard } from '@/components/suggestions/SuggestionCard';
@@ -119,19 +120,22 @@ export function SuggestionsView() {
       ) : error && suggestions.length === 0 ? (
         <ErrorState title="Suggestions could not be loaded" message={error.message} onRetry={refetch} />
       ) : suggestions.length === 0 ? (
-        <EmptyState
-          title="Nothing to review"
-          action={
-            <button onClick={() => refetch()} disabled={isFetching} className={buttonClass('secondary')}>
-              {isFetching ? 'Checking' : 'Check again'}
-            </button>
-          }
-        >
-          Nothing in your graph has enough in common to suggest yet. A pair is only offered when the scorer is confident
-          and two independent facts agree, such as a name and a date of birth, so thin matches are held back rather than
-          shown for you to reject. Scoring also runs in a service that sleeps when nobody is using it, so an empty list
-          can mean it is waking up.
-        </EmptyState>
+        // A pair is only offered when two independent facts agree, so a sparse graph
+        // shows nothing at all. An empty list reads as "nothing to see" when the truth
+        // is "not enough evidence yet", so say that once there are credentials to
+        // compare, and stay quiet for a user who has only one and nothing to pair it with.
+        documents.length > 1 ? (
+          <EmptyState
+            title="Not enough evidence yet"
+            action={
+              <Link href="/dashboard/upload" className={buttonClass('secondary')}>
+                Add a credential
+              </Link>
+            }
+          >
+            Add another credential and suggestions will show up here.
+          </EmptyState>
+        ) : null
       ) : (
         <div className="mt-8 max-w-4xl space-y-6">
           {suggestions.map((suggestion, index) => (
