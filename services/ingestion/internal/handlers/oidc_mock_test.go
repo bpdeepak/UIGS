@@ -16,12 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-gonic/gin"
 	"github.com/uigs/ingestion/internal/models"
 	"github.com/uigs/pkg/auth"
 	shared "github.com/uigs/pkg/models"
-	"golang.org/x/oauth2"
 )
 
 // Google sign-in had no integration test: the handler discovers Google's endpoints at
@@ -78,6 +76,56 @@ func newMockProvider(t *testing.T) *mockProvider {
 	m.server = httptest.NewServer(mux)
 	t.Cleanup(m.server.Close)
 	return m
+}
+
+// The test goroutine writes these fields while the server goroutine reads them, so every
+// access goes through the mutex: a green run without -race would otherwise be luck.
+func (m *mockProvider) setNonce(nonce string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nonce = nonce
+}
+
+func (m *mockProvider) setTokenStatus(status int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tokenStatus = status
+}
+
+func (m *mockProvider) setOmitIDToken(omit bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.omitIDToken = omit
+}
+
+func (m *mockProvider) setBadSignature(bad bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.badSignature = bad
+}
+
+func (m *mockProvider) setWrongAudience(wrong bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.wrongAudience = wrong
+}
+
+func (m *mockProvider) setExpiry(at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expiry = at
+}
+
+func (m *mockProvider) setRequirePKCE(challenge string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.requirePKCE = challenge
+}
+
+func (m *mockProvider) seen() (code, verifier string, tokenCalls int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.seenCode, m.seenVerifier, m.tokenCalls
 }
 
 func (m *mockProvider) discovery(w http.ResponseWriter, _ *http.Request) {
@@ -225,10 +273,6 @@ func newOIDCHarness(t *testing.T) *oidcHarness {
 	gin.SetMode(gin.TestMode)
 	provider := newMockProvider(t)
 	ctx := context.Background()
-	discovered, err := oidc.NewProvider(ctx, provider.server.URL)
-	if err != nil {
-		t.Fatalf("discovering the fake provider: %v", err)
-	}
 
 	users := newGoogleUsers()
 	events := newFakeEvents()
@@ -243,21 +287,18 @@ func newOIDCHarness(t *testing.T) *oidcHarness {
 	}
 	ingest := NewIngestHandler(events, kicker, nil, nil, IngestLimits{}, quiet())
 
-	// Built the way NewOIDCHandler builds it, with the discovered endpoints pointed at the
-	// fake instead of Google's.
-	handler := &OIDCHandler{
-		oauth: oauth2.Config{
-			ClientID: testClientID, ClientSecret: testClientSecret,
-			RedirectURL: "https://app.example/auth/oidc/google/callback",
-			Endpoint:    discovered.Endpoint(),
-			Scopes:      []string{oidc.ScopeOpenID, "email", "profile"},
-		},
-		verifier:    discovered.Verifier(&oidc.Config{ClientID: testClientID}),
-		users:       users,
-		sessions:    sessions,
-		ingest:      ingest,
-		frontendURL: "https://app.example",
-		logger:      quiet(),
+	// The real constructor, with the issuer pointed at the fake: the audience, the scopes,
+	// the redirect URL and the verifier are then the ones production builds, not ones the
+	// test chose.
+	handler, err := NewOIDCHandler(ctx, OIDCConfig{
+		ClientID:     testClientID,
+		ClientSecret: testClientSecret,
+		RedirectURL:  "https://app.example/auth/oidc/google/callback",
+		FrontendURL:  "https://app.example",
+		Issuer:       provider.server.URL,
+	}, users, sessions, ingest, quiet())
+	if err != nil {
+		t.Fatalf("building the handler: %v", err)
 	}
 
 	router := gin.New()
@@ -354,7 +395,7 @@ func TestGoogleSignIn_LoginAsksGoogleForTheRightThings(t *testing.T) {
 func TestGoogleSignIn_CompletesTheSignInAndRecordsTheIdentity(t *testing.T) {
 	h := newOIDCHarness(t)
 	_, cookie, query := h.login(t)
-	h.provider.nonce = strings.Split(cookie.Value, ".")[1]
+	h.provider.setNonce(strings.Split(cookie.Value, ".")[1])
 
 	rec := h.callback(t, cookie, url.Values{"state": {query.Get("state")}, "code": {"auth-code-1"}})
 
@@ -398,25 +439,71 @@ func TestGoogleSignIn_CompletesTheSignInAndRecordsTheIdentity(t *testing.T) {
 		if payload["iss"] != h.provider.server.URL {
 			t.Errorf("recorded issuer = %v, want the provider", payload["iss"])
 		}
+		// The identity has to land in the account Google asserted, not in some other one.
+		if event.UserID != "google-google-sub-123" {
+			t.Errorf("the OIDC event was recorded for %q, want the user created from the Google subject", event.UserID)
+		}
+	}
+
+	// The session must be that user's too: a refresh token row names its owner.
+	h.users.fakeUsers.mu.Lock()
+	defer h.users.fakeUsers.mu.Unlock()
+	if len(h.users.fakeUsers.tokens) == 0 {
+		t.Fatal("no refresh token was stored, so no session was opened")
+	}
+	for hash, row := range h.users.fakeUsers.tokens {
+		if row.user != "google-google-sub-123" {
+			t.Errorf("refresh token %q belongs to %q, want the Google user", hash, row.user)
+		}
+	}
+}
+
+func TestNewOIDCHandler_RefusesAnIncompleteConfig(t *testing.T) {
+	users := newGoogleUsers()
+	tokens, err := auth.NewTokens(jwtSecret, 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := NewAuthHandler(users, tokens, AuthConfig{DemoUserID: "demo-user"}, nil, quiet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingest := NewIngestHandler(newFakeEvents(), &countingKicker{}, nil, nil, IngestLimits{}, quiet())
+	full := OIDCConfig{ClientID: testClientID, ClientSecret: testClientSecret, RedirectURL: "https://app.example/cb"}
+
+	for _, tc := range []struct {
+		name string
+		cfg  OIDCConfig
+	}{
+		{name: "no client id", cfg: OIDCConfig{ClientSecret: full.ClientSecret, RedirectURL: full.RedirectURL}},
+		{name: "no client secret", cfg: OIDCConfig{ClientID: full.ClientID, RedirectURL: full.RedirectURL}},
+		{name: "no redirect url", cfg: OIDCConfig{ClientID: full.ClientID, ClientSecret: full.ClientSecret}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := NewOIDCHandler(context.Background(), tc.cfg, users, sessions, ingest, quiet()); err == nil {
+				t.Fatal("an incomplete config was accepted, so Google sign-in would start half-configured")
+			}
+		})
 	}
 }
 
 func TestGoogleSignIn_SendsThePKCEVerifierItPromised(t *testing.T) {
 	h := newOIDCHarness(t)
 	_, cookie, query := h.login(t)
-	h.provider.nonce = strings.Split(cookie.Value, ".")[1]
+	h.provider.setNonce(strings.Split(cookie.Value, ".")[1])
 	// The token endpoint now checks the verifier against the challenge from the redirect.
-	h.provider.requirePKCE = query.Get("code_challenge")
+	h.provider.setRequirePKCE(query.Get("code_challenge"))
 
 	rec := h.callback(t, cookie, url.Values{"state": {query.Get("state")}, "code": {"auth-code-1"}})
 
 	if got := rec.Header().Get("Location"); got != "https://app.example/dashboard" {
 		t.Fatalf("redirected to %q; the verifier did not match the challenge", got)
 	}
-	if h.provider.seenCode != "auth-code-1" {
-		t.Errorf("token endpoint saw code %q", h.provider.seenCode)
+	code, verifier, _ := h.provider.seen()
+	if code != "auth-code-1" {
+		t.Errorf("token endpoint saw code %q", code)
 	}
-	if h.provider.seenVerifier == "" {
+	if verifier == "" {
 		t.Error("no code_verifier reached the token endpoint")
 	}
 }
@@ -430,7 +517,7 @@ func TestGoogleSignIn_RejectsAMismatchedState(t *testing.T) {
 	if code := errorCode(t, rec); code != "invalid_state" {
 		t.Fatalf("error = %q, want invalid_state", code)
 	}
-	if h.provider.tokenCalls != 0 {
+	if _, _, calls := h.provider.seen(); calls != 0 {
 		t.Error("a mismatched state must not reach the token endpoint")
 	}
 }
@@ -458,7 +545,7 @@ func TestGoogleSignIn_ReportsAGoogleSideError(t *testing.T) {
 func TestGoogleSignIn_FailsWhenTheExchangeFails(t *testing.T) {
 	h := newOIDCHarness(t)
 	_, cookie, query := h.login(t)
-	h.provider.tokenStatus = http.StatusBadRequest
+	h.provider.setTokenStatus(http.StatusBadRequest)
 
 	rec := h.callback(t, cookie, url.Values{"state": {query.Get("state")}, "code": {"auth-code-1"}})
 
@@ -470,7 +557,7 @@ func TestGoogleSignIn_FailsWhenTheExchangeFails(t *testing.T) {
 func TestGoogleSignIn_FailsWithoutAnIDToken(t *testing.T) {
 	h := newOIDCHarness(t)
 	_, cookie, query := h.login(t)
-	h.provider.omitIDToken = true
+	h.provider.setOmitIDToken(true)
 
 	rec := h.callback(t, cookie, url.Values{"state": {query.Get("state")}, "code": {"auth-code-1"}})
 
@@ -482,8 +569,8 @@ func TestGoogleSignIn_FailsWithoutAnIDToken(t *testing.T) {
 func TestGoogleSignIn_RejectsATokenSignedByAnotherKey(t *testing.T) {
 	h := newOIDCHarness(t)
 	_, cookie, query := h.login(t)
-	h.provider.nonce = strings.Split(cookie.Value, ".")[1]
-	h.provider.badSignature = true
+	h.provider.setNonce(strings.Split(cookie.Value, ".")[1])
+	h.provider.setBadSignature(true)
 
 	rec := h.callback(t, cookie, url.Values{"state": {query.Get("state")}, "code": {"auth-code-1"}})
 
@@ -495,8 +582,8 @@ func TestGoogleSignIn_RejectsATokenSignedByAnotherKey(t *testing.T) {
 func TestGoogleSignIn_RejectsATokenForAnotherAudience(t *testing.T) {
 	h := newOIDCHarness(t)
 	_, cookie, query := h.login(t)
-	h.provider.nonce = strings.Split(cookie.Value, ".")[1]
-	h.provider.wrongAudience = true
+	h.provider.setNonce(strings.Split(cookie.Value, ".")[1])
+	h.provider.setWrongAudience(true)
 
 	rec := h.callback(t, cookie, url.Values{"state": {query.Get("state")}, "code": {"auth-code-1"}})
 
@@ -508,8 +595,8 @@ func TestGoogleSignIn_RejectsATokenForAnotherAudience(t *testing.T) {
 func TestGoogleSignIn_RejectsAnExpiredToken(t *testing.T) {
 	h := newOIDCHarness(t)
 	_, cookie, query := h.login(t)
-	h.provider.nonce = strings.Split(cookie.Value, ".")[1]
-	h.provider.expiry = time.Now().Add(-time.Minute)
+	h.provider.setNonce(strings.Split(cookie.Value, ".")[1])
+	h.provider.setExpiry(time.Now().Add(-time.Minute))
 
 	rec := h.callback(t, cookie, url.Values{"state": {query.Get("state")}, "code": {"auth-code-1"}})
 
@@ -521,7 +608,7 @@ func TestGoogleSignIn_RejectsAnExpiredToken(t *testing.T) {
 func TestGoogleSignIn_RejectsATokenForAnotherNonce(t *testing.T) {
 	h := newOIDCHarness(t)
 	_, cookie, query := h.login(t)
-	h.provider.nonce = "a-nonce-from-another-session"
+	h.provider.setNonce("a-nonce-from-another-session")
 
 	rec := h.callback(t, cookie, url.Values{"state": {query.Get("state")}, "code": {"auth-code-1"}})
 
@@ -534,14 +621,38 @@ func TestGoogleSignIn_RejectsATokenForAnotherNonce(t *testing.T) {
 }
 
 func TestGoogleSignIn_ClearsTheStateCookieOnEveryCallback(t *testing.T) {
-	h := newOIDCHarness(t)
-	_, cookie, query := h.login(t)
+	for _, tc := range []struct {
+		name  string
+		state string
+	}{
+		{name: "after a completed sign-in"},
+		{name: "after a rejected one", state: "not-the-state"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newOIDCHarness(t)
+			_, cookie, query := h.login(t)
+			h.provider.setNonce(strings.Split(cookie.Value, ".")[1])
+			state := query.Get("state")
+			if tc.state != "" {
+				state = tc.state
+			}
 
-	rec := h.callback(t, cookie, url.Values{"state": {query.Get("state")}, "code": {"auth-code-1"}})
+			rec := h.callback(t, cookie, url.Values{"state": {state}, "code": {"auth-code-1"}})
 
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == oidcCookie && c.MaxAge >= 0 && c.Value != "" {
-			t.Fatalf("the state cookie was not cleared: %+v", c)
-		}
+			// The cookie must be there and must be expired: a callback that silently sends
+			// no cookie at all would leave a stale state cookie in the browser.
+			var cleared *http.Cookie
+			for _, c := range rec.Result().Cookies() {
+				if c.Name == oidcCookie {
+					cleared = c
+				}
+			}
+			if cleared == nil {
+				t.Fatal("the callback did not set the state cookie at all, so nothing was cleared")
+			}
+			if cleared.MaxAge >= 0 || cleared.Value != "" {
+				t.Fatalf("the state cookie was not cleared: %+v", cleared)
+			}
+		})
 	}
 }
