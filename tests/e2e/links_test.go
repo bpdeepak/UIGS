@@ -29,16 +29,35 @@ type linkSuggestion struct {
 	} `json:"contributions"`
 }
 
-// identityVC carries the two attributes the scorer weighs most, so the pair is a
-// suggestion the model should make rather than one the corroboration rule holds back.
-func identityVC(email, name string) json.RawMessage {
+// identityVC carries the attributes the scorer weighs most, so the pair is a suggestion
+// the model should make rather than one the corroboration rule holds back.
+//
+// The issuer and the type differ between the two documents on purpose. The graph engine
+// fingerprints a credential by its content, so two byte-identical uploads collapse into
+// one node and there would be no pair to score; a job record and a degree for the same
+// person differ in exactly these two fields, which is also why shared_issuer stays out of
+// it and email, name and date of birth have to carry the match.
+func identityVC(issuer, docType, email, name string) json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{
 		"@context": ["https://www.w3.org/2018/credentials/v1"],
-		"type": ["VerifiableCredential"],
-		"issuer": "did:example:e2e-links",
+		"type": ["VerifiableCredential", %q],
+		"issuer": %q,
 		"issuanceDate": "2026-02-01T00:00:00Z",
-		"credentialSubject": {"email": %q, "name": %q}
-	}`, email, name))
+		"credentialSubject": {
+			"email": %q,
+			"name": %q,
+			"phone": "+919480063513",
+			"dateOfBirth": "2004-12-26"
+		}
+	}`, docType, issuer, email, name))
+}
+
+// aPerson is the pair a real user has: an employment record and a degree that agree.
+func aPerson(t *testing.T, u user, email, name string) {
+	t.Helper()
+	mustIngest(t, u, identityVC("did:example:e2e-employment", "EmploymentCredential", email, name))
+	mustIngest(t, u, identityVC("did:example:e2e-university", "UniversityDegreeCredential", email, name))
+	waitForCredentials(t, u, 2)
 }
 
 func suggestions(t *testing.T, u user) []linkSuggestion {
@@ -100,9 +119,7 @@ func oneSuggestion(t *testing.T, u user) linkSuggestion {
 
 func TestLinkSuggestionConfirmedIsRecordedAndSurvivesARebuild(t *testing.T) {
 	u := register(t)
-	mustIngest(t, u, identityVC("deepak.links@uigs.test", "Deepak B P"))
-	mustIngest(t, u, identityVC("deepak.links@uigs.test", "Deepak B P"))
-	waitForCredentials(t, u, 2)
+	aPerson(t, u, "deepak.links@uigs.test", "Deepak B P")
 
 	suggestion := oneSuggestion(t, u)
 	if suggestion.Score <= 0 || suggestion.Score > 1 {
@@ -169,9 +186,7 @@ func TestLinkSuggestionConfirmedIsRecordedAndSurvivesARebuild(t *testing.T) {
 
 func TestLinkSuggestionRejectedIsKeptOutOfTheList(t *testing.T) {
 	u := register(t)
-	mustIngest(t, u, identityVC("reject.links@uigs.test", "Meera Iyer"))
-	mustIngest(t, u, identityVC("reject.links@uigs.test", "Meera Iyer"))
-	waitForCredentials(t, u, 2)
+	aPerson(t, u, "reject.links@uigs.test", "Meera Iyer")
 
 	suggestion := oneSuggestion(t, u)
 
@@ -199,9 +214,7 @@ func TestLinkSuggestionRejectedIsKeptOutOfTheList(t *testing.T) {
 func TestLinkSuggestionsAreScopedToTheCaller(t *testing.T) {
 	alice := register(t)
 	bob := register(t)
-	mustIngest(t, alice, identityVC("scoped.links@uigs.test", "Arjun Rao"))
-	mustIngest(t, alice, identityVC("scoped.links@uigs.test", "Arjun Rao"))
-	waitForCredentials(t, alice, 2)
+	aPerson(t, alice, "scoped.links@uigs.test", "Arjun Rao")
 
 	suggestion := oneSuggestion(t, alice)
 
