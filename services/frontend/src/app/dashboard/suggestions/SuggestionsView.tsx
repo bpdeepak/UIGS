@@ -120,22 +120,37 @@ export function SuggestionsView() {
       ) : error && suggestions.length === 0 ? (
         <ErrorState title="Suggestions could not be loaded" message={error.message} onRetry={refetch} />
       ) : suggestions.length === 0 ? (
-        // A pair is only offered when two independent facts agree, so a sparse graph
-        // shows nothing at all. An empty list reads as "nothing to see" when the truth
-        // is "not enough evidence yet", so say that once there are credentials to
-        // compare, and stay quiet for a user who has only one and nothing to pair it with.
-        documents.length > 1 ? (
-          <EmptyState
-            title="Not enough evidence yet"
-            action={
+        // An empty list has three ordinary causes and the page cannot tell them apart:
+        // the user just answered everything, the graph is too thin to pair, or the
+        // scorer is asleep with nothing cached. So the title says nothing about why, and
+        // the body explains what makes a pair appear - never "add a credential" alone,
+        // which would be wrong for a user who has nothing left to review.
+        <EmptyState
+          title="Nothing to review right now"
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button onClick={() => refetch()} disabled={isFetching} className={buttonClass('secondary')}>
+                {isFetching ? 'Checking' : 'Check again'}
+              </button>
               <Link href="/dashboard/upload" className={buttonClass('secondary')}>
                 Add a credential
               </Link>
-            }
-          >
-            Add another credential and suggestions will show up here.
-          </EmptyState>
-        ) : null
+            </div>
+          }
+        >
+          {documents.length > 1 ? (
+            <>
+              A pair is only offered when two independent facts agree, so thin matches are held back rather than shown
+              for you to reject. Scoring also runs in a service that sleeps when nobody is using it, so an empty list can
+              mean it is waking up.
+            </>
+          ) : (
+            <>
+              You have {documents.length === 0 ? 'no credentials' : 'one credential'} and a pair needs two. Add another
+              and pairs will show up here as soon as two of them agree on the same person.
+            </>
+          )}
+        </EmptyState>
       ) : (
         <div className="mt-8 max-w-4xl space-y-6">
           {suggestions.map((suggestion, index) => (
