@@ -13,30 +13,6 @@ reset_path=/internal/v1/demo/reset
 body=$(jq -cs '{credentials: .}' data/samples/*.json)
 expected=$(jq -s length data/samples/*.json)
 
-# Same scheme as pkg/auth: HMAC-SHA256 over "ts\nPOST\npath\nsha256hex(body)". Python reads
-# the secret from the environment, so it never appears in a process list.
-ts=$(date +%s)
-sig=$(BODY="$body" TS="$ts" REQ_PATH="$reset_path" python3 -c '
-import hashlib, hmac, os
-msg = "\n".join([os.environ["TS"], "POST", os.environ["REQ_PATH"],
-                 hashlib.sha256(os.environ["BODY"].encode()).hexdigest()])
-print(hmac.new(os.environ["INTERNAL_HMAC_SECRET"].encode(), msg.encode(), hashlib.sha256).hexdigest())')
-
-echo "Waking graph-engine in the background..."
-curl -s -o /dev/null --max-time 120 "$GRAPH_URL/health" &
-
-echo "Posting the reset (a sleeping ingestion takes up to a minute to wake)..."
-status=$(curl -s -o /dev/stderr -w '%{http_code}' --max-time 150 \
-  --retry 4 --retry-delay 10 --retry-all-errors \
-  -X POST "$INGEST_URL$reset_path" \
-  -H 'Content-Type: application/json' -H "X-UIGS-Timestamp: $ts" -H "X-UIGS-Signature: $sig" \
-  --data-binary "$body")
-echo
-if [ "$status" != 201 ]; then
-  echo "reset failed: HTTP $status" >&2
-  exit 1
-fi
-
 # Polls until "$@" succeeds or the deadline passes.
 wait_until() {
   local deadline=$((SECONDS + $1)) what=$2
@@ -49,6 +25,35 @@ wait_until() {
     sleep 5
   done
 }
+
+echo "Waking graph-engine in the background (a free instance sleeps after 15 idle minutes)..."
+curl -s -o /dev/null --max-time 120 "$GRAPH_URL/health" &
+
+# A sleeping free instance answers 502 until it has booted, and ingestion migrates on
+# startup, so wait for it: the retries below cannot outlast a cold start.
+echo "Waiting for ingestion to be ready (Postgres and the broker reachable)..."
+wait_until 300 "ingestion /ready" curl -sf -o /dev/null --max-time 60 "$INGEST_URL/ready"
+
+# Signed here, after the wait: pkg/auth allows 5 minutes of skew (maxSkew), so a timestamp
+# taken before a slow boot would arrive expired. Python reads the secret from the env, not argv.
+ts=$(date +%s)
+sig=$(BODY="$body" TS="$ts" REQ_PATH="$reset_path" python3 -c '
+import hashlib, hmac, os
+msg = "\n".join([os.environ["TS"], "POST", os.environ["REQ_PATH"],
+                 hashlib.sha256(os.environ["BODY"].encode()).hexdigest()])
+print(hmac.new(os.environ["INTERNAL_HMAC_SECRET"].encode(), msg.encode(), hashlib.sha256).hexdigest())')
+
+echo "Posting the reset..."
+status=$(curl -s -o /dev/stderr -w '%{http_code}' --max-time 150 \
+  --retry 4 --retry-delay 10 --retry-all-errors \
+  -X POST "$INGEST_URL$reset_path" \
+  -H 'Content-Type: application/json' -H "X-UIGS-Timestamp: $ts" -H "X-UIGS-Signature: $sig" \
+  --data-binary "$body")
+echo
+if [ "$status" != 201 ]; then
+  echo "reset failed: HTTP $status" >&2
+  exit 1
+fi
 
 echo "Waiting for graph-engine to be ready (Neo4j and the broker reachable)..."
 wait_until 300 "graph-engine /ready" curl -sf -o /dev/null --max-time 60 "$GRAPH_URL/ready"
