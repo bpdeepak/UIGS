@@ -197,24 +197,34 @@ describe('SuggestionsView', () => {
     expect(sent(api, '/graphql').filter((body) => body.query.includes('rejectLink'))).toHaveLength(0);
   });
 
-  it('says there is not enough evidence yet when credentials have no pair worth suggesting', async () => {
-    mockApi({ 'graphql:linkSuggestions': suggestionsRoute([]) }, graph);
+  // An empty list is what the user sees after answering everything, when the graph is
+  // too thin to pair, and when the sleeping scorer has nothing cached. The page cannot
+  // tell those apart, so the title must be true of all three and the body explains what
+  // makes a pair appear instead of guessing why there is none.
+  it('offers a check and a way to add evidence, without claiming which case it is', async () => {
+    const api = mockApi({ 'graphql:linkSuggestions': suggestionsRoute([]) }, graph);
     renderInDashboard(<SuggestionsView />);
 
-    expect(await screen.findByText('Not enough evidence yet')).toBeTruthy();
-    expect(screen.getByText('Add another credential and suggestions will show up here.')).toBeTruthy();
+    expect(await screen.findByText('Nothing to review right now')).toBeTruthy();
+    expect(screen.getByText(/thin matches are held back/)).toBeTruthy();
+    expect(screen.getByText(/can mean it is waking up/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Add a credential' })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
+
+    expect(sent(api, '/graphql').filter((body) => body.query.includes('linkSuggestions')).length).toBeGreaterThan(1);
   });
 
-  it('stays quiet when the user has only one credential to pair', async () => {
-    const oneCredential = graphOf([{ id: 'job', type: 'EmploymentCredential', issuer: 'Acme Corp', claims: [['j-name', 'name', 'John Doe']] }]);
+  it('asks for a second credential when there is only one, rather than staying blank', async () => {
+    const oneCredential = graphOf([
+      { id: 'job', type: 'EmploymentCredential', issuer: 'Acme Corp', claims: [['j-name', 'name', 'John Doe']] },
+    ]);
     mockApi({ 'graphql:linkSuggestions': suggestionsRoute([]) }, oneCredential);
     renderInDashboard(<SuggestionsView />);
 
-    // Nothing to compare yet, so the page says nothing rather than asking for evidence
-    // it already has.
-    await screen.findByText('Pairs of your credentials that may describe the same person');
-    expect(screen.queryByText('Not enough evidence yet')).toBeNull();
+    expect(await screen.findByText('Nothing to review right now')).toBeTruthy();
+    expect(screen.getByText(/You have one credential and a pair needs two/)).toBeTruthy();
+    expect(screen.queryByText(/thin matches are held back/)).toBeNull();
   });
 
   it('shows an error with a retry when scoring fails', async () => {
