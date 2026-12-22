@@ -13,13 +13,20 @@ reset_path=/internal/v1/demo/reset
 body=$(jq -cs '{credentials: .}' data/samples/*.json)
 expected=$(jq -s length data/samples/*.json)
 
-# Polls until "$@" succeeds or the deadline passes.
+# Polls a URL until it answers 200 or the deadline passes. On failure it prints the last
+# response, so the log names what is not ready: 502 means the instance is still booting,
+# 503 means a dependency, and graph-engine says which one in the body.
 wait_until() {
-  local deadline=$((SECONDS + $1)) what=$2
-  shift 2
-  until "$@"; do
+  local deadline=$((SECONDS + $1)) what=$2 url=$3 response code
+  while :; do
+    response=$(curl -s -w '\n%{http_code}' --max-time 60 "$url" || true)
+    code=${response##*$'\n'}
+    if [ "$code" = 200 ]; then
+      return 0
+    fi
     if [ $SECONDS -ge $deadline ]; then
       echo "timed out waiting for $what" >&2
+      echo "last response: HTTP ${code:-none} $(printf '%s' "${response%$'\n'*}" | tr '\n' ' ' | cut -c1-300)" >&2
       return 1
     fi
     sleep 5
@@ -32,7 +39,7 @@ curl -s -o /dev/null --max-time 120 "$GRAPH_URL/health" &
 # A sleeping free instance answers 502 until it has booted, and ingestion migrates on
 # startup, so wait for it: the retries below cannot outlast a cold start.
 echo "Waiting for ingestion to be ready (Postgres and the broker reachable)..."
-wait_until 300 "ingestion /ready" curl -sf -o /dev/null --max-time 60 "$INGEST_URL/ready"
+wait_until 600 "ingestion /ready" "$INGEST_URL/ready"
 
 # Signed here, after the wait: pkg/auth allows 5 minutes of skew (maxSkew), so a timestamp
 # taken before a slow boot would arrive expired. Python reads the secret from the env, not argv.
@@ -56,7 +63,7 @@ if [ "$status" != 201 ]; then
 fi
 
 echo "Waiting for graph-engine to be ready (Neo4j and the broker reachable)..."
-wait_until 300 "graph-engine /ready" curl -sf -o /dev/null --max-time 60 "$GRAPH_URL/ready"
+wait_until 600 "graph-engine /ready" "$GRAPH_URL/ready"
 
 token=$(curl -sf --max-time 120 -X POST "$INGEST_URL/api/v1/auth/demo" | jq -r .access_token)
 credentials() {
@@ -65,8 +72,13 @@ credentials() {
     -d '{"query":"{ identityGraph { nodes { nodeType } } }"}' |
     jq '[.data.identityGraph.nodes[] | select(.nodeType == "Credential")] | length'
 }
-has_expected() { [ "$(credentials)" = "$expected" ]; }
-
 echo "Waiting for the demo graph to show $expected credentials..."
-wait_until 180 "the demo graph" has_expected
+deadline=$((SECONDS + 180))
+until [ "$(credentials)" = "$expected" ]; do
+  if [ $SECONDS -ge $deadline ]; then
+    echo "timed out waiting for the demo graph (last count: $(credentials), want $expected)" >&2
+    exit 1
+  fi
+  sleep 5
+done
 echo "Demo reset done: $expected credentials."
