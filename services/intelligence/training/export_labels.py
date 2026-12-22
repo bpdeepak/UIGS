@@ -63,6 +63,20 @@ def is_empty_value(value: Any) -> bool:
     return False
 
 
+# Go's json.Marshal escapes these three inside strings, which Python's json does not.
+_GO_JSON_ESCAPES = str.maketrans({"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"})
+
+
+def go_json(value: Any) -> str:
+    """json.Marshal's shape: compact, keys sorted at every level, HTML-escaped.
+
+    Known difference: a float large enough for an exponent (1e20 and up) is written
+    in plain form by Go and with an exponent by Python, so such a claim would not
+    match byte for byte. Claims of that size do not occur in identity documents.
+    """
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).translate(_GO_JSON_ESCAPES)
+
+
 def scalar_string(value: Any) -> str:
     """decomposer.scalarString: strings as they are, arrays as their JSON form."""
     if isinstance(value, str):
@@ -74,7 +88,7 @@ def scalar_string(value: Any) -> str:
     if isinstance(value, float):
         # Go formats with strconv.FormatFloat(f, 'f', -1, 64): shortest round-trip, no exponent.
         return str(int(value)) if value.is_integer() else repr(value)
-    return json.dumps(value, separators=(",", ":"))
+    return go_json(value)
 
 
 def flatten(obj: dict[str, Any], prefix: str = "") -> dict[str, str]:
