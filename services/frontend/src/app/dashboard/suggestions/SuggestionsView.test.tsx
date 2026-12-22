@@ -197,12 +197,52 @@ describe('SuggestionsView', () => {
     expect(sent(api, '/graphql').filter((body) => body.query.includes('rejectLink'))).toHaveLength(0);
   });
 
-  it('explains an empty list instead of showing nothing', async () => {
-    mockApi({ 'graphql:linkSuggestions': suggestionsRoute([]) }, graph);
+  // An empty list is what the user sees after answering everything, when the graph is
+  // too thin to pair, and when the sleeping scorer has nothing cached. The page cannot
+  // tell those apart, so the title must be true of all three and the body explains what
+  // makes a pair appear instead of guessing why there is none.
+  it('offers a check and a way to add evidence, without claiming which case it is', async () => {
+    const api = mockApi({ 'graphql:linkSuggestions': suggestionsRoute([]) }, graph);
     renderInDashboard(<SuggestionsView />);
 
-    expect(await screen.findByText('Nothing to review')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy();
+    expect(await screen.findByText('Nothing to review right now')).toBeTruthy();
+    expect(screen.getByText(/thin matches are held back/)).toBeTruthy();
+    expect(screen.getByText(/can mean it is waking up/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Add a credential' })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
+
+    expect(sent(api, '/graphql').filter((body) => body.query.includes('linkSuggestions')).length).toBeGreaterThan(1);
+  });
+
+  // The graph request is the only source of the credential count, and it is empty while
+  // loading and after a failure. Saying "you have no credentials" then would be a lie
+  // about the user's account, and after a failure it would stay on screen for good.
+  it('does not claim the user has no credentials when the graph failed to load', async () => {
+    mockApi(
+      {
+        'graphql:linkSuggestions': suggestionsRoute([]),
+        'graphql:identityGraph': () => json(500, { error: 'graph unavailable' }),
+      },
+      graph,
+    );
+    renderInDashboard(<SuggestionsView />);
+
+    expect(await screen.findByText('Nothing to review right now')).toBeTruthy();
+    expect(screen.getByText(/thin matches are held back/)).toBeTruthy();
+    expect(screen.queryByText(/You have no credentials/)).toBeNull();
+  });
+
+  it('asks for a second credential when there is only one, rather than staying blank', async () => {
+    const oneCredential = graphOf([
+      { id: 'job', type: 'EmploymentCredential', issuer: 'Acme Corp', claims: [['j-name', 'name', 'John Doe']] },
+    ]);
+    mockApi({ 'graphql:linkSuggestions': suggestionsRoute([]) }, oneCredential);
+    renderInDashboard(<SuggestionsView />);
+
+    expect(await screen.findByText('Nothing to review right now')).toBeTruthy();
+    expect(screen.getByText(/You have one credential and a pair needs two/)).toBeTruthy();
+    expect(screen.queryByText(/thin matches are held back/)).toBeNull();
   });
 
   it('shows an error with a retry when scoring fails', async () => {
