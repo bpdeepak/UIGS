@@ -63,18 +63,26 @@ def is_empty_value(value: Any) -> bool:
     return False
 
 
-# Go's json.Marshal escapes these three inside strings, which Python's json does not.
-_GO_JSON_ESCAPES = str.maketrans({"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"})
+# Go's json.Marshal escapes these three inside strings, which Python's json does not,
+# and it always escapes the two line separators JavaScript treats as newlines.
+_GO_JSON_ESCAPES = str.maketrans(
+    {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026", "\u2028": "\\u2028", "\u2029": "\\u2029"}
+)
 
 
 def go_json(value: Any) -> str:
     """json.Marshal's shape: compact, keys sorted at every level, HTML-escaped.
 
+    Non-ASCII text is written through as itself, as Go does: json.dumps would escape it
+    by default, and a claim holding "José" or "北京市" would then reach the model as
+    "Jos\u00e9" and "\u5317\u4eac\u5e02", a different string from the one production
+    computes for the same credential.
+
     Known difference: a float large enough for an exponent (1e20 and up) is written
     in plain form by Go and with an exponent by Python, so such a claim would not
     match byte for byte. Claims of that size do not occur in identity documents.
     """
-    return json.dumps(value, separators=(",", ":"), sort_keys=True).translate(_GO_JSON_ESCAPES)
+    return json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False).translate(_GO_JSON_ESCAPES)
 
 
 def scalar_string(value: Any) -> str:
