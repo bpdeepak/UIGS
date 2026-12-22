@@ -170,6 +170,27 @@ func TestSuggest_KeepsTheCachedGraphWhenTheWriteFails(t *testing.T) {
 	}
 }
 
+// A decision changes two caches: the suggestions list, where the pair is now answered,
+// and the graph, whose edges moved. Both are dropped once, in the service, so a caller
+// that is not the resolver cannot drop one and forget the other.
+func TestConfirm_DropsBothCachesOnce(t *testing.T) {
+	store := &fakeStore{ref: graph.LinkRef{SourceID: "c1", TargetID: "c2"}}
+	cache := &fakeCache{}
+	inv := &fakeInvalidator{}
+	service := New(store, scoredPair(), &fakeLabels{}, cache, Config{Threshold: 0.6}, quietLogger()).WithInvalidator(inv)
+
+	ok, err := service.Confirm(context.Background(), "u1", "c2", "c1")
+	if !ok || err != nil {
+		t.Fatalf("Confirm = %v, %v", ok, err)
+	}
+	if cache.invalidated != 1 {
+		t.Errorf("the suggestions cache was dropped %d times, want 1", cache.invalidated)
+	}
+	if len(inv.users) != 1 || inv.users[0] != "u1" {
+		t.Errorf("the graph cache was dropped %v, want exactly u1", inv.users)
+	}
+}
+
 func TestSuggest_ServesAFreshCachedAnswer(t *testing.T) {
 	cache := &fakeCache{suggestions: []graph.LinkSuggestion{{PairID: "p1", SourceID: "c1", TargetID: "c2", Score: 0.9}}, at: time.Now(), ok: true}
 	scorer := &fakeScorer{}
