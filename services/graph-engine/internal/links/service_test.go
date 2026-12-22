@@ -126,6 +126,50 @@ func TestSuggest_ScoresWritesAndReturnsTheBest(t *testing.T) {
 	}
 }
 
+// fakeInvalidator records the users whose cached graph was dropped.
+type fakeInvalidator struct{ users []string }
+
+func (f *fakeInvalidator) Invalidate(_ context.Context, userID string) {
+	f.users = append(f.users, userID)
+}
+
+func scoredPair() *fakeScorer {
+	return &fakeScorer{result: intelclient.ScoreResult{Model: "xgboost", Scores: []models.LinkScore{
+		{PairID: graph.LinkPairID("c1", "c2"), Score: 0.93, AboveThreshold: true},
+	}}}
+}
+
+// Writing the LIKELY_SAME edges changes the graph the graph view is served from, and
+// that view is cached per user: without this the panel shows a suggestion the graph
+// does not have until the cached copy expires.
+func TestSuggest_DropsTheCachedGraphAfterItWritesEdges(t *testing.T) {
+	inv := &fakeInvalidator{}
+	service := New(&fakeStore{creds: sharedCredentials()}, scoredPair(), nil, nil, Config{Threshold: 0.6}, quietLogger()).
+		WithInvalidator(inv)
+
+	if _, err := service.Suggest(context.Background(), "u1", 10); err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.users) != 1 || inv.users[0] != "u1" {
+		t.Fatalf("invalidated %v, want exactly u1", inv.users)
+	}
+}
+
+// A failed write leaves the graph as it was, so there is nothing to invalidate: dropping
+// the cache would only cost a Neo4j read.
+func TestSuggest_KeepsTheCachedGraphWhenTheWriteFails(t *testing.T) {
+	inv := &fakeInvalidator{}
+	store := &fakeStore{creds: sharedCredentials(), saveErr: errors.New("neo4j unreachable")}
+	service := New(store, scoredPair(), nil, nil, Config{Threshold: 0.6}, quietLogger()).WithInvalidator(inv)
+
+	if _, err := service.Suggest(context.Background(), "u1", 10); err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.users) != 0 {
+		t.Fatalf("invalidated %v after a failed write", inv.users)
+	}
+}
+
 func TestSuggest_ServesAFreshCachedAnswer(t *testing.T) {
 	cache := &fakeCache{suggestions: []graph.LinkSuggestion{{PairID: "p1", SourceID: "c1", TargetID: "c2", Score: 0.9}}, at: time.Now(), ok: true}
 	scorer := &fakeScorer{}
