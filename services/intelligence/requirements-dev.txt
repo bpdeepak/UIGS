@@ -2,3 +2,6 @@
 pytest==9.2.0
 # Only scripts/export_openapi.py writes YAML, so it is a development dependency.
 pyyaml==6.0.2
+# training/export_labels.py reads the audit log directly. Offline tooling only: the
+# service image installs requirements.txt, not this file.
+psycopg[binary]==3.2.9
