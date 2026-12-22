@@ -31,6 +31,11 @@ type OIDCConfig struct {
 	RedirectURL  string
 	FrontendURL  string
 	SecureCookie bool
+	// Issuer is the OIDC issuer whose endpoints are discovered. Empty means Google.
+	// Nothing in production sets it; the tests point it at a local provider so the
+	// constructor — audience, scopes, redirect URL and the secure-cookie flag — is
+	// exercised instead of a hand-built handler.
+	Issuer string
 }
 
 // OIDCHandler implements "Sign in with Google" (authorization code + PKCE).
@@ -51,9 +56,13 @@ func NewOIDCHandler(ctx context.Context, cfg OIDCConfig, users UserStore, sessio
 	if cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.RedirectURL == "" {
 		return nil, errors.New("GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URL are required")
 	}
-	provider, err := oidc.NewProvider(ctx, googleIssuer)
+	issuer := cfg.Issuer
+	if issuer == "" {
+		issuer = googleIssuer
+	}
+	provider, err := oidc.NewProvider(ctx, issuer)
 	if err != nil {
-		return nil, fmt.Errorf("discovering Google OIDC endpoints: %w", err)
+		return nil, fmt.Errorf("discovering OIDC endpoints for %s: %w", issuer, err)
 	}
 	return &OIDCHandler{
 		oauth: oauth2.Config{

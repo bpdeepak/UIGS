@@ -42,6 +42,13 @@ type Cache interface {
 	Invalidate(ctx context.Context, userID string)
 }
 
+// Invalidator drops cached views of a user's graph. Reading a graph is cached, and this
+// service writes it on two paths of its own - the LIKELY_SAME edges and a decision - so
+// it has to say when the cached copy is stale.
+type Invalidator interface {
+	Invalidate(ctx context.Context, userID string)
+}
+
 // maxStoredSuggestions caps the list that is cached and written to the graph. The
 // dashboard shows a handful; keeping a bounded list keeps the Redis value and the
 // Neo4j write small whatever the graph looks like.
@@ -66,6 +73,9 @@ type Service struct {
 	cfg    Config
 	logger *slog.Logger
 	now    func() time.Time
+	// invalidate is optional: without it the graph is still written, and the cached
+	// copy of it goes stale until its own expiry.
+	invalidate Invalidator
 }
 
 // New wires the service. scorer, labels and cache may be nil.
@@ -80,6 +90,13 @@ func New(store Store, scorer Scorer, labels LabelRecorder, cache Cache, cfg Conf
 		cfg.FreshFor = 10 * time.Minute
 	}
 	return &Service{store: store, scorer: scorer, labels: labels, cache: cache, cfg: cfg, logger: logger, now: time.Now}
+}
+
+// WithInvalidator drops the user's cached graph whenever new LIKELY_SAME edges are
+// written, so the panel and the graph view agree as soon as the scorer has spoken.
+func (s *Service) WithInvalidator(inv Invalidator) *Service {
+	s.invalidate = inv
+	return s
 }
 
 // Enabled reports whether suggestions can be produced at all.
@@ -132,6 +149,8 @@ func (s *Service) Suggest(ctx context.Context, userID string, limit int) ([]grap
 	// not worth failing the query over.
 	if err := s.store.SaveLinkSuggestions(ctx, userID, suggestions); err != nil {
 		s.log().Warn("could not write link suggestions to the graph", "user_id", userID, "error", err)
+	} else if s.invalidate != nil {
+		s.invalidate.Invalidate(ctx, userID)
 	}
 	s.log().Info("link suggestions scored", "user_id", userID, "pairs", len(candidates),
 		"model", result.Model, "suggested", len(suggestions))
@@ -169,8 +188,15 @@ func (s *Service) decide(ctx context.Context, userID, sourceID, targetID string,
 	if _, err := s.store.ApplyLinkDecision(ctx, userID, d); err != nil {
 		s.log().Warn("applying link decision failed; its queued event will apply it", "user_id", userID, "error", err)
 	}
+	// Both caches hold an answer this decision has just changed: the suggestions list,
+	// where the pair is now answered, and the graph, whose edges moved. They are dropped
+	// here, beside the write, so a caller that is not the resolver cannot drop one and
+	// forget the other.
 	if s.cache != nil {
 		s.cache.Invalidate(ctx, userID)
+	}
+	if s.invalidate != nil {
+		s.invalidate.Invalidate(ctx, userID)
 	}
 	return true, nil
 }
