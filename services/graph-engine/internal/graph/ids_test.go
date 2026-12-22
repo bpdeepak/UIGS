@@ -38,3 +38,14 @@ func TestDerivedIDs(t *testing.T) {
 		t.Error("ConflictID depends on argument order")
 	}
 }
+
+// The label exporter in services/intelligence re-derives these ids in Python so a recorded
+// link decision can be resolved back to the credential it names. Pinning a literal here
+// makes a change to the derivation break the build on both sides, not just one.
+func TestCredentialIDIsPinnedForTheExporter(t *testing.T) {
+	const eventID = "0b6f5b0e-6f1f-4f0a-9b1a-2f2b1c3d4e5f"
+	const pinned = "faf7fb4c-3449-5373-afcd-68b67f97b0fa"
+	if got := CredentialID(eventID); got != pinned {
+		t.Fatalf("CredentialID(%q) = %q, want %q (the exporter in services/intelligence pins the same value)", eventID, got, pinned)
+	}
+}
