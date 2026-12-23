@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useState, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useRef, useState, useSyncExternalStore } from 'react';
 import { Eye } from 'lucide-react';
 import { attributeLabel, formatValue, isPrivate, MASK } from '@/lib/identity';
 
@@ -19,28 +19,6 @@ const REVEALED_KEY = 'uigs:private-details';
 // tab that did the writing, so the store has to say so itself.
 const CHANGED = 'uigs:private-details-changed';
 
-// memory is the answer when sessionStorage refuses (private mode, cookies off), so the
-// switch still works for as long as the page lives.
-let memory: boolean | null = null;
-
-function read(): boolean {
-  try {
-    return window.sessionStorage.getItem(REVEALED_KEY) === 'true';
-  } catch {
-    return memory ?? false;
-  }
-}
-
-function write(next: boolean): void {
-  memory = next;
-  try {
-    window.sessionStorage.setItem(REVEALED_KEY, String(next));
-  } catch {
-    // Kept in memory instead; the switch still works until the page goes away.
-  }
-  window.dispatchEvent(new Event(CHANGED));
-}
-
 function subscribe(onChange: () => void): () => void {
   window.addEventListener(CHANGED, onChange);
   return () => window.removeEventListener(CHANGED, onChange);
@@ -57,8 +35,32 @@ function subscribe(onChange: () => void): () => void {
  * the server rendered, so hydration matches.
  */
 export function PrivacyProvider({ children }: { children: React.ReactNode }) {
+  // Storage that refuses writes - Safari private browsing, a full quota - would otherwise
+  // make the switch look dead: the write is dropped and the next read sees the old value
+  // again. This is the answer for this mount when that happens, and it is consulted before
+  // storage, so a refused write is still a write the user can see.
+  const refused = useRef<boolean | null>(null);
+
+  const read = useCallback(() => {
+    if (refused.current !== null) return refused.current;
+    try {
+      return window.sessionStorage.getItem(REVEALED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const setRevealed = useCallback((next: boolean) => {
+    refused.current = next;
+    try {
+      window.sessionStorage.setItem(REVEALED_KEY, String(next));
+    } catch {
+      // Kept in the ref instead; the switch still works until this mount goes away.
+    }
+    window.dispatchEvent(new Event(CHANGED));
+  }, []);
+
   const revealed = useSyncExternalStore(subscribe, read, () => false);
-  const setRevealed = useCallback((next: boolean) => write(next), []);
   return <PrivacyContext value={{ revealed, setRevealed }}>{children}</PrivacyContext>;
 }
 
