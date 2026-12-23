@@ -66,6 +66,35 @@ describe('PrivateValue', () => {
     expect(await screen.findByText('GOV-123')).toBeTruthy();
   });
 
+  // Safari's private browsing and a full quota both accept reads and refuse writes. The
+  // write then goes nowhere and the switch used to look dead: on, then immediately off.
+  it('still turns on when storage refuses to save it', async () => {
+    const refusing = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+      removeItem: () => {},
+      clear: () => {},
+      key: () => null,
+      length: 0,
+    } as unknown as Storage;
+    const original = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+    Object.defineProperty(window, 'sessionStorage', { value: refusing, configurable: true });
+    try {
+      render(
+        <PrivacyProvider>
+          <RevealAll />
+          <PrivateValue attribute="documentNumber" value="GOV-123" />
+        </PrivacyProvider>,
+      );
+      await userEvent.click(screen.getByRole('button', { name: 'toggle' }));
+      expect(screen.getByText('GOV-123')).toBeTruthy();
+    } finally {
+      if (original) Object.defineProperty(window, 'sessionStorage', original);
+    }
+  });
+
   it('starts hidden in a tab where it was never turned on', async () => {
     render(
       <PrivacyProvider>
