@@ -323,7 +323,8 @@ def test_an_expired_credential_reaches_the_model():
     # was simply absent from the context it reasoned over.
     rendered = _render_context(EXPIRING, Pseudonymizer())
     assert "Passport from Government of India, expires 2019-04-02 (expired)" in rendered
-    assert "Driving Licence from Karnataka RTO, expires 2030-01-01 (valid)" in rendered
+    # Sentence casing is the dashboard's, so a credential reads the same in both places.
+    assert "Driving licence from Karnataka RTO, expires 2030-01-01 (valid)" in rendered
 
 
 def test_a_schema_type_name_reaches_the_model_as_words():
@@ -355,6 +356,18 @@ def test_a_schema_type_name_reaches_the_model_as_words():
     for raw in ("MembershipCredential", "UniversityDegreeCredential", "OIDCCredential", "Credential from"):
         assert raw not in rendered
     assert "T00:00:00Z" not in rendered
+
+
+def test_a_spaced_type_is_named_the_way_the_dashboard_names_it():
+    # The dashboard's credentialTitle drops the trailing "Credential" and sentence-cases
+    # the rest, so "Employment Credential" is "Employment" there; the assistant has to say
+    # the same thing, or one credential has two names and the user trusts neither.
+    context = GraphContext(
+        attributes={},
+        credentials=[CredentialView(id="d1", issuer="Acme Corp", type="Employment Credential", claims=[])],
+    )
+    rendered = _render_context(context, Pseudonymizer())
+    assert "- Employment from Acme Corp" in rendered
 
 
 def test_an_unreadable_type_still_reads_as_a_credential():
