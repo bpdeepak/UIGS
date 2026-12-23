@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from app.assistant import SYSTEM_PROMPT, Assistant, ProviderError, _Toolbox, _render_context
+from app.assistant import SYSTEM_PROMPT, Assistant, ProviderError, _Toolbox, _direct_answer, _render_context
 from app.pseudonymize import Pseudonymizer
 from app.schemas import ClaimView, ConflictView, CredentialView, GraphContext
 
@@ -323,7 +323,78 @@ def test_an_expired_credential_reaches_the_model():
     # was simply absent from the context it reasoned over.
     rendered = _render_context(EXPIRING, Pseudonymizer())
     assert "Passport from Government of India, expires 2019-04-02 (expired)" in rendered
-    assert "Driving Licence from Karnataka RTO, expires 2030-01-01 (valid)" in rendered
+    # Sentence casing is the dashboard's, so a credential reads the same in both places.
+    assert "Driving licence from Karnataka RTO, expires 2030-01-01 (valid)" in rendered
+
+
+def test_a_schema_type_name_reaches_the_model_as_words():
+    # The retest found the assistant writing "MembershipCredential" and timestamps into
+    # sentences meant for a person: the graph stores the schema's own names and
+    # RFC3339 dates, and the model repeated both.
+    context = GraphContext(
+        attributes={},
+        credentials=[
+            CredentialView(
+                id="a1", issuer="Acme Union", type="MembershipCredential",
+                expiration_date="2026-02-01T00:00:00Z", expired=False, claims=[],
+            ),
+            CredentialView(
+                id="a2", issuer="Example University", type="UniversityDegreeCredential",
+                expiration_date="2030-01-01", expired=False, claims=[],
+            ),
+            CredentialView(
+                id="a3", issuer="Google", type="OIDCCredential",
+                expiration_date="", expired=False, claims=[],
+            ),
+        ],
+    )
+    rendered = _render_context(context, Pseudonymizer())
+    assert "Membership from Acme Union, expires 2026-02-01 (valid)" in rendered
+    assert "University degree from Example University, expires 2030-01-01 (valid)" in rendered
+    assert "Sign-in account from Google, no expiration date (valid)" in rendered
+    # Nothing the user has never seen: no schema class name, no timestamp.
+    for raw in ("MembershipCredential", "UniversityDegreeCredential", "OIDCCredential", "Credential from"):
+        assert raw not in rendered
+    assert "T00:00:00Z" not in rendered
+
+
+def test_a_spaced_type_is_named_the_way_the_dashboard_names_it():
+    # The dashboard's credentialTitle drops the trailing "Credential" and sentence-cases
+    # the rest, so "Employment Credential" is "Employment" there; the assistant has to say
+    # the same thing, or one credential has two names and the user trusts neither.
+    context = GraphContext(
+        attributes={},
+        credentials=[CredentialView(id="d1", issuer="Acme Corp", type="Employment Credential", claims=[])],
+    )
+    rendered = _render_context(context, Pseudonymizer())
+    assert "- Employment from Acme Corp" in rendered
+
+
+def test_an_unreadable_type_still_reads_as_a_credential():
+    context = GraphContext(
+        attributes={},
+        credentials=[CredentialView(id="b1", issuer="Somewhere", type="VerifiableCredential", claims=[])],
+    )
+    assert "- Credential from Somewhere, no expiration date (valid)" in _render_context(context, Pseudonymizer())
+
+
+def test_the_fallback_expiry_answer_names_credentials_in_words():
+    # When the model refuses, the answer is written here instead, and it has to read
+    # the same way the model's would.
+    context = GraphContext(
+        attributes={},
+        credentials=[
+            CredentialView(
+                id="c1", issuer="Acme Union", type="MembershipCredential",
+                expiration_date="2026-02-01T00:00:00Z", expired=True, claims=[],
+            )
+        ],
+    )
+    answer = _direct_answer("Which of my credentials is out of date?", context, Pseudonymizer())
+    assert answer is not None
+    assert "Membership from Acme Union expired on 2026-02-01" in answer
+    assert "MembershipCredential" not in answer
+    assert "T00:00:00Z" not in answer
 
 
 def test_out_of_date_is_answered_as_expiry_not_as_a_conflict():

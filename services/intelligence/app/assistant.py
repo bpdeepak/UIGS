@@ -40,7 +40,7 @@ MAX_STEPS = 3
 # ASSISTANT_PROMPT_VERSION identifies this prompt and reply protocol. graph-engine
 # puts it in the answer cache key, so changing the prompt invalidates answers that
 # were produced by the previous one instead of serving them for hours.
-ASSISTANT_PROMPT_VERSION = "2026-12-16.1"
+ASSISTANT_PROMPT_VERSION = "2026-12-23.1"
 
 # MAX_OUTPUT_TOKENS is generous on purpose. A JSON answer with one proposal runs to a
 # few hundred tokens, and a reply cut off mid-object cannot be parsed at all: a tight
@@ -404,11 +404,54 @@ def _render_context(context: GraphContext, hidden: Pseudonymizer) -> str:
     return text
 
 
+# _CAMEL and _ACRONYM split a type name the way the dashboard's credentialTitle does,
+# so a credential reads the same in an answer as it does on the card.
+_CAMEL = re.compile(r"([a-z\d])([A-Z])")
+_ACRONYM = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_ACRONYM_WORD = re.compile(r"[A-Z]{2,}")
+_DATE_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2})[T ].*$")
+
+
+def _words(name: str) -> str:
+    return _ACRONYM.sub(r"\1 \2", _CAMEL.sub(r"\1 \2", name.replace("_", " "))).strip()
+
+
+def _sentence(value: str) -> str:
+    lowered = " ".join(w if _ACRONYM_WORD.fullmatch(w) else w.lower() for w in value.split())
+    return lowered[:1].upper() + lowered[1:]
+
+
+def _credential_type(value: str) -> str:
+    """A credential type as words: MembershipCredential -> Membership.
+
+    The graph stores the schema's own type name, and a model handed
+    "MembershipCredential" repeats it: the user then reads a JSON-LD class name in a
+    sentence meant for them. This is the dashboard's credentialTitle, in Python, word
+    for word - including its sentence casing - so a credential is named the same way in
+    an answer as on its card. Known shared gap: a hyphenated type such as
+    "KYC-Credential" comes out as "Kyc-", because the dashboard does the same; fixing it
+    means changing both surfaces, which is its own change.
+    """
+    text = value.strip()
+    if text == "OIDCCredential":
+        return "Sign-in account"
+    name = re.sub(r"Credential$", "", text)
+    return _sentence(_words(name)) if name and name != "Verifiable" else "Credential"
+
+
+def _date(value: str) -> str:
+    """An expiration as the day it fell on. The graph stores a timestamp, and
+    "2026-02-01T00:00:00Z" is not a date anyone reads aloud."""
+    text = _text(value)
+    match = _DATE_PREFIX.match(text)
+    return match.group(1) if match else text
+
+
 def _credential_line(credential: CredentialView, hidden: Pseudonymizer) -> str:
     """One credential as the model reads it: what it is, when it lapses, what it says."""
-    kind = _text(credential.type) or "Credential"
+    kind = _credential_type(_text(credential.type))
     issuer = _text(credential.issuer) or "an unknown issuer"
-    when = f", expires {_text(credential.expiration_date)}" if credential.expiration_date else ", no expiration date"
+    when = f", expires {_date(credential.expiration_date)}" if credential.expiration_date else ", no expiration date"
     state = "expired" if credential.expired else "valid"
     claims = ", ".join(
         f"{_plain(claim.attribute)}={hidden.hide(claim.attribute, claim.value)}"
@@ -552,8 +595,9 @@ def _direct_answer(question: str, context: GraphContext, hidden: Pseudonymizer) 
         expired = [credential for credential in context.credentials if credential.expired]
         if expired:
             listed = "; ".join(
-                f"{_text(credential.type) or 'a credential'} from {_text(credential.issuer) or 'an unknown issuer'}"
-                + (f" expired on {_text(credential.expiration_date)}" if credential.expiration_date else " has expired")
+                f"{_credential_type(_text(credential.type)) or 'a credential'} "
+                f"from {_text(credential.issuer) or 'an unknown issuer'}"
+                + (f" expired on {_date(credential.expiration_date)}" if credential.expiration_date else " has expired")
                 for credential in expired
             )
             return (
