@@ -426,16 +426,15 @@ def _credential_type(value: str) -> str:
 
     The graph stores the schema's own type name, and a model handed
     "MembershipCredential" repeats it: the user then reads a JSON-LD class name in a
-    sentence meant for them. This is the dashboard's credentialTitle, in Python, so
-    both surfaces say the same thing.
+    sentence meant for them. This is the dashboard's credentialTitle, in Python, word
+    for word - including its sentence casing - so a credential is named the same way in
+    an answer as on its card. Known shared gap: a hyphenated type such as
+    "KYC-Credential" comes out as "Kyc-", because the dashboard does the same; fixing it
+    means changing both surfaces, which is its own change.
     """
     text = value.strip()
     if text == "OIDCCredential":
         return "Sign-in account"
-    # A type that already reads as words was written for a person: leave its spelling
-    # alone. Only the schema's own run-together names are rewritten.
-    if " " in text:
-        return text
     name = re.sub(r"Credential$", "", text)
     return _sentence(_words(name)) if name and name != "Verifiable" else "Credential"
 
