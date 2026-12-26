@@ -3,6 +3,27 @@
 Branch `feat/phase-4-intelligence`, cut from `main`. Nothing was pushed to `main`
 and no pull request was opened.
 
+> **Status, 26 Dec 2026.** That paragraph described the branch on the day it was
+> written, not the repository now. The work landed on `main` in pieces over the
+> following week, and four of the six open items below are closed:
+>
+> - **Item 2, the dashboard panel, is built.** `SuggestionsView` and
+>   `AssistantPanel` call `linkSuggestions`, `confirmLink`, `rejectLink` and
+>   `askAssistant`, with the score bars reading `contributions[].weight`.
+> - **Item 3, end-to-end coverage of the suggestion flow, is written** (PR #13).
+>   It caught a real defect on the way: writing the `LIKELY_SAME` edges never
+>   dropped the cached graph, so the panel could offer a pair the graph view did
+>   not show.
+> - **Item 4, what a sparse graph shows, is decided** (PR #14). The panel says
+>   "Nothing to review right now" and explains what makes a pair appear, because
+>   an empty list has three causes it cannot tell apart.
+> - **Item 6, the label exporter, exists** (PR #11): `training/export_labels.py`
+>   turns `link_decisions` into labelled pairs. `training/train.py` still does not
+>   read its output, which is the remaining half of that item.
+>
+> Items 1 (a model key), 5 (the first deploy) and T4.9 (VC `proof` verification,
+> deferred on purpose) stand as written.
+
 Phase 4 adds the third service from `docs/implementation_plan_v2.md` §4.3 and wires
 it into the two Go services: a Python scorer that says how likely two credentials
 describe the same person, the graph edges and mutations that record the user's
